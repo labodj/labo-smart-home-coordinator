@@ -24,6 +24,27 @@ const createMockClient = () => {
 };
 
 describe("LaboSmartHomeCoordinatorMqtt", () => {
+  it("closes a failed subscription and allows a fresh concurrent start", async () => {
+    const first = createMockClient().client;
+    const second = createMockClient().client;
+    jest.spyOn(first, "subscribeAsync").mockRejectedValueOnce(new Error("denied"));
+    const end = jest.spyOn(first, "endAsync");
+    const factory = jest.fn().mockResolvedValueOnce(first).mockResolvedValue(second);
+    const adapter = new LaboSmartHomeCoordinatorMqtt({
+      brokerUrl: "mqtt://localhost",
+      systemConfig,
+      clientFactory: factory,
+    });
+    try {
+      await expect(adapter.start()).rejects.toThrow("denied");
+      expect(end).toHaveBeenCalledTimes(1);
+      await Promise.all([adapter.start(), adapter.start()]);
+      expect(factory).toHaveBeenCalledTimes(2);
+    } finally {
+      await adapter.stop();
+    }
+  });
+
   it("connects, subscribes and publishes coordinator MQTT events", async () => {
     const { client } = createMockClient();
     const factory = jest.fn().mockResolvedValue(client);
@@ -316,6 +337,60 @@ describe("LaboSmartHomeCoordinatorMqtt", () => {
     });
 
     await runtime.stop();
+  });
+
+  it.each(["subscribeAsync", "unsubscribeAsync"] as const)(
+    "reconciles subscriptions after a partial %s failure",
+    async (operation) => {
+      const { client } = createMockClient();
+      const adapter = new LaboSmartHomeCoordinatorMqtt({
+        brokerUrl: "mqtt://localhost",
+        systemConfig,
+        clientFactory: jest.fn().mockResolvedValue(client),
+      });
+      const target = { devices: [{ name: "target" }] };
+      try {
+        await adapter.start();
+        jest.spyOn(client, operation).mockRejectedValueOnce(new Error("retry"));
+        await expect(
+          adapter.reloadSystemConfig({ devices: [{ name: "intermediate" }] }),
+        ).rejects.toThrow("retry");
+        expect(adapter.getCoordinator().getSystemConfig()).toEqual(systemConfig);
+        await adapter.reloadSystemConfig(target);
+        expect(client.unsubscribeAsync).toHaveBeenLastCalledWith(
+          expect.arrayContaining(["LSH/source/conf", "LSH/intermediate/conf"]),
+        );
+        await adapter.stop();
+        await adapter.start();
+        expect(adapter.getCoordinator().getSystemConfig()).toEqual(target);
+        expect(client.subscribeAsync).toHaveBeenLastCalledWith(
+          expect.objectContaining({ "LSH/target/conf": { qos: 2 } }),
+        );
+      } finally {
+        await adapter.stop();
+      }
+    },
+  );
+
+  it("loads config offline without scheduling MQTT recovery until start", async () => {
+    jest.useFakeTimers();
+    const { client } = createMockClient();
+    const adapter = new LaboSmartHomeCoordinatorMqtt({
+      brokerUrl: "mqtt://localhost",
+      systemConfig,
+      clientFactory: jest.fn().mockResolvedValue(client),
+    });
+    try {
+      await adapter.reloadSystemConfig({ devices: [{ name: "target" }] });
+      expect(jest.getTimerCount()).toBe(0);
+      await adapter.start();
+      expect(client.subscribeAsync).toHaveBeenCalledWith(
+        expect.objectContaining({ "LSH/target/conf": { qos: 2 } }),
+      );
+    } finally {
+      await adapter.stop();
+      jest.useRealTimers();
+    }
   });
 
   it("rejects invalid reload config before changing broker subscriptions", async () => {

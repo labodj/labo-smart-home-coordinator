@@ -25,9 +25,11 @@ const coordinator = new LaboSmartHomeCoordinator({
   lshBasePath: "LSH/",
 });
 
-coordinator.on("mqtt", (message) => {
-  // Publish message.topic and message.payload with your MQTT client.
-  // JSON payloads are objects; MsgPack payloads are Buffers.
+coordinator.on("mqtt", ({ topic, payload, qos, retain }) => {
+  if (!topic) return;
+  const data =
+    typeof payload === "string" || Buffer.isBuffer(payload) ? payload : JSON.stringify(payload);
+  mqttClient.publish(topic, data, { qos: qos ?? 0, retain: retain === true });
 });
 
 coordinator.on("alert", (alert) => {
@@ -48,7 +50,7 @@ await coordinator.processMqttMessage({
   topic: "LSH/cucina/conf",
   payload: {
     p: 1,
-    v: 1,
+    v: 3,
     n: "cucina",
     a: [1, 2, 3],
     b: [1],

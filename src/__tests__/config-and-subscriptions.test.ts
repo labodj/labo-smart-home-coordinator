@@ -196,12 +196,12 @@ describe("standalone coordinator configuration helpers", () => {
       {
         action: "subscribe",
         qos: 1,
-        topic: ["homie/5/ingresso/$state"],
+        topic: ["homie/5/ingresso/$state"].map((topic) => ({ topic, qos: 1 })),
       },
       {
         action: "subscribe",
         qos: 2,
-        topic: ["LSH/ingresso/conf", "LSH/ingresso/state"],
+        topic: ["LSH/ingresso/conf", "LSH/ingresso/state"].map((topic) => ({ topic, qos: 2 })),
       },
     ]);
   });

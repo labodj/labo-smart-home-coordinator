@@ -88,7 +88,12 @@ const coordinator = new LaboSmartHomeCoordinator({
   lshBasePath: "LSH/",
 });
 
-coordinator.on("mqtt", (message) => mqttClient.publish(message.topic!, message.payload));
+coordinator.on("mqtt", ({ topic, payload, qos, retain }) => {
+  if (!topic) return;
+  const data =
+    typeof payload === "string" || Buffer.isBuffer(payload) ? payload : JSON.stringify(payload);
+  mqttClient.publish(topic, data, { qos: qos ?? 0, retain: retain === true });
+});
 coordinator.on("alert", (alert) => console.warn(alert.message));
 coordinator.on("otherActors", (command) => routeExternalActors(command));
 

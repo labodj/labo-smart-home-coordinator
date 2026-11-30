@@ -488,7 +488,7 @@ export interface PendingClickTransaction {
 }
 
 export interface MqttSubscribeMsg {
-  topic: string | string[];
+  topic: string | string[] | Array<{ topic: string; qos: MqttQoS }>;
   action: "subscribe";
   qos: MqttQoS;
 }

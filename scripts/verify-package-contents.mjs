@@ -27,6 +27,7 @@ const allowedFilePatterns = [
   /^vendor\/lsh-protocol\/docs\/profiles-and-roles\.md$/,
   /^vendor\/lsh-protocol\/shared\/lsh_protocol\.md$/,
   /^vendor\/lsh-protocol\/shared\/lsh_protocol\.schema\.json$/,
+  /^vendor\/lsh-protocol\/shared\/lsh_protocol_golden_payloads\.json$/,
   /^vendor\/lsh-protocol\/shared\/lsh_protocol_manifest\.json$/,
 ];
 

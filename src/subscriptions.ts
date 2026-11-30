@@ -142,7 +142,9 @@ export function buildNodeRedSubscriptionMessages(
     .sort(([leftQos], [rightQos]) => leftQos - rightQos)
     .map(([qos, topics]) => ({
       action: "subscribe",
-      topic: topics.sort((left, right) => left.localeCompare(right)),
+      topic: topics
+        .sort((left, right) => left.localeCompare(right))
+        .map((topic) => ({ topic, qos })),
       qos,
     }));
 }

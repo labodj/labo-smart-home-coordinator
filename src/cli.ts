@@ -14,7 +14,7 @@ import type { IClientOptions } from "mqtt";
 
 import { DEFAULT_COORDINATOR_SUBSCRIPTION_QOS, normalizeCoordinatorOptions } from "./config";
 import { LaboSmartHomeCoordinatorMqtt } from "./mqtt-adapter";
-import { createAppValidators } from "./schemas";
+import { validateSystemConfigOrThrow } from "./schemas";
 import { explainCoordinatorMqttSubscriptions } from "./subscriptions";
 import type { CoordinatorLogger } from "./LaboSmartHomeCoordinator";
 import type { CoordinatorOptions, MqttQoS, SystemConfig } from "./types";
@@ -505,20 +505,7 @@ export const loadSystemConfig = async (configPath: string): Promise<SystemConfig
   return JSON.parse(await readFile(configPath, "utf8")) as SystemConfig;
 };
 
-/**
- * Validates a parsed system configuration and throws a concise CLI error.
- */
-export const validateSystemConfigOrThrow = (systemConfig: SystemConfig): void => {
-  const validators = createAppValidators();
-  if (validators.validateSystemConfig(systemConfig)) {
-    return;
-  }
-
-  const errorText =
-    validators.validateSystemConfig.errors?.map((error) => error.message).join(", ") ??
-    "unknown validation error";
-  throw new Error(`Invalid coordinator config: ${errorText}`);
-};
+export { validateSystemConfigOrThrow } from "./schemas";
 
 /**
  * Builds the JSON inspection report emitted by dry-run CLI modes.

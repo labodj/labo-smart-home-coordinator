@@ -216,7 +216,7 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
 
     this.isClosing = false;
     this.setStatus("starting");
-    this.applySystemConfig(this.runtimeOptions.systemConfig, "startup");
+    this.applySystemConfig(this.getSystemConfig() ?? this.runtimeOptions.systemConfig, "startup");
     this.startTimers();
     this.setStatus("ready");
     return Promise.resolve();
@@ -302,6 +302,9 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
 
     if (mode === "startup") {
       this.scheduleInitialVerification();
+    } else if (this.status === "stopped") {
+      // The next start will recover the latest configuration.
+      return;
     } else if (this.isStartupRecoveryStillPending()) {
       this.runtimeRecoveryQueuedAfterStartup = true;
     } else {

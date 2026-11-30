@@ -12,7 +12,11 @@ import { LaboSmartHomeCoordinator } from "./LaboSmartHomeCoordinator";
 import type { CoordinatorOptionsInput } from "./config";
 import type { CoordinatorLogger } from "./LaboSmartHomeCoordinator";
 import type { MqttMessage, OtherActorsCommandPayload, SystemConfig } from "./types";
-import type { CoordinatorSubscriptionMap } from "./subscriptions";
+import {
+  buildCoordinatorMqttSubscriptions,
+  type CoordinatorSubscriptionMap,
+} from "./subscriptions";
+import { validateSystemConfigOrThrow } from "./schemas";
 
 /**
  * Small subset of the MQTT.js async client used by this adapter.
@@ -84,10 +88,12 @@ const toMqttPayload = (payload: unknown): string | Buffer => {
 export class LaboSmartHomeCoordinatorMqtt {
   private readonly coordinator: LaboSmartHomeCoordinator;
   private readonly clientFactory: CoordinatorMqttClientFactory;
+  private brokerSubscriptions: CoordinatorSubscriptionMap = {};
   private client: CoordinatorMqttClient | null = null;
   // Inbound MQTT handling and outbound publishes share one queue. This avoids
   // subtle reordering when processing an inbound frame synchronously emits a
   // command that must be published before the next broker message is handled.
+  private lifecycle: Promise<void> = Promise.resolve();
   private messageQueue: Promise<void> = Promise.resolve();
 
   public constructor(private readonly options: LaboSmartHomeCoordinatorMqttOptions) {
@@ -105,7 +111,17 @@ export class LaboSmartHomeCoordinatorMqtt {
     return this.coordinator;
   }
 
-  public async start(): Promise<void> {
+  public start(): Promise<void> {
+    return this.runLifecycle(() => this.connect());
+  }
+
+  private runLifecycle(operation: () => Promise<void>): Promise<void> {
+    const next = this.lifecycle.then(operation);
+    this.lifecycle = next.catch(() => undefined);
+    return next;
+  }
+
+  private async connect(): Promise<void> {
     if (this.client) {
       return;
     }
@@ -113,6 +129,7 @@ export class LaboSmartHomeCoordinatorMqtt {
     const client = await this.clientFactory(this.options.brokerUrl, this.options.mqttOptions);
     this.client = client;
     client.on("message", (topic, payload, packet) => {
+      if (this.client !== client) return;
       // MQTT clients deliver Buffer payloads. The coordinator boundary handles
       // JSON decoding, retained metadata and validation, keeping this adapter
       // intentionally thin.
@@ -133,14 +150,25 @@ export class LaboSmartHomeCoordinatorMqtt {
         });
     });
 
-    await this.coordinator.start();
-    await client.subscribeAsync(this.coordinator.getSubscriptions());
+    try {
+      await this.coordinator.start();
+      const subscriptions = this.coordinator.getSubscriptions();
+      await client.subscribeAsync(subscriptions);
+      this.brokerSubscriptions = subscriptions;
+    } catch (error) {
+      await this.disconnect();
+      throw error;
+    }
     this.options.logger?.info?.(
       `Subscribed to ${Object.keys(this.coordinator.getSubscriptions()).length} LSH topic(s).`,
     );
   }
 
-  public async stop(): Promise<void> {
+  public stop(): Promise<void> {
+    return this.runLifecycle(() => this.disconnect());
+  }
+
+  private async disconnect(): Promise<void> {
     await this.flush();
     await this.coordinator.stop();
     const client = this.client;
@@ -155,23 +183,22 @@ export class LaboSmartHomeCoordinatorMqtt {
     await this.coordinator.flush();
   }
 
-  public async reloadSystemConfig(systemConfig: SystemConfig): Promise<void> {
-    const previousSubscriptions = this.coordinator.getSubscriptions();
-    await this.coordinator.updateSystemConfig(systemConfig);
-    this.options.systemConfig = systemConfig;
-
-    const client = this.client;
-    if (!client) {
-      return;
-    }
-
-    const nextSubscriptions = this.coordinator.getSubscriptions();
-    await client.subscribeAsync(nextSubscriptions);
-
-    const removedTopics = removedSubscriptionTopics(previousSubscriptions, nextSubscriptions);
-    if (removedTopics.length > 0) {
-      await client.unsubscribeAsync(removedTopics);
-    }
+  public reloadSystemConfig(systemConfig: SystemConfig): Promise<void> {
+    return this.runLifecycle(async () => {
+      const client = this.client;
+      if (client) {
+        validateSystemConfigOrThrow(systemConfig);
+        const next = buildCoordinatorMqttSubscriptions(this.coordinator.getOptions(), systemConfig);
+        const removed = removedSubscriptionTopics(this.brokerSubscriptions, next);
+        // A partial acknowledgement can leave any attempted filter active.
+        // Remember them until both broker operations have succeeded.
+        Object.assign(this.brokerSubscriptions, next);
+        await client.subscribeAsync(next);
+        if (removed.length > 0) await client.unsubscribeAsync(removed);
+        this.brokerSubscriptions = next;
+      }
+      await this.coordinator.updateSystemConfig(systemConfig);
+    });
   }
 
   private wireCoordinatorOutputs(): void {

@@ -572,3 +572,18 @@ export function createAppValidators(): AppValidators {
     validateAnyBridgeTopic: ajv.compile<AnyBridgeTopicPayload>(anyBridgeTopicPayloadSchema),
   };
 }
+
+/**
+ * Validates a parsed system configuration and throws a concise CLI error.
+ */
+export const validateSystemConfigOrThrow = (systemConfig: SystemConfig): void => {
+  const validators = createAppValidators();
+  if (validators.validateSystemConfig(systemConfig)) {
+    return;
+  }
+
+  const errorText =
+    validators.validateSystemConfig.errors?.map((error) => error.message).join(", ") ??
+    "unknown validation error";
+  throw new Error(`Invalid coordinator config: ${errorText}`);
+};
