@@ -152,102 +152,60 @@ describe("LshLogicService - Watchdog & Health", () => {
     );
   });
 
-  it("should rate-limit repeated snapshot recovery requests from repeated bridge replies", () => {
-    const nowSpy = mockNow();
-    nowSpy.mockReturnValue(START_TIME);
+  describe("snapshot recovery after a live bridge reply", () => {
+    const setup = () => {
+      const now = mockNow().mockReturnValue(START_TIME);
+      const { service, sendBridge, config } = createLoadedServiceHarness({
+        systemConfig: createSystemConfig("dev1"),
+      });
+      const ready = () =>
+        service.processMessage("homie/5/dev1/$state", "ready", { retained: true });
+      ready();
+      const probe = () => {
+        const result = sendBridge("dev1", {
+          event: "service_ping_reply",
+          controller_connected: true,
+          runtime_synchronized: true,
+          bootstrap_phase: "synced",
+        });
+        return result.messages[Output.Lsh]
+          ? getOutputMessages(result, Output.Lsh).map((message) => message.payload)
+          : [];
+      };
+      const burst = [{ p: LshProtocol.REQUEST_DETAILS }, { p: LshProtocol.REQUEST_STATE }];
+      expect(probe()).toEqual(burst);
+      return { now, service, config, ready, probe, burst };
+    };
 
-    const { service, sendBridge } = createLoadedServiceHarness({
-      systemConfig: createSystemConfig("dev1"),
+    it.each([0, 1])("can requeue a cancelled two-frame request after %i dispatches", (count) => {
+      const { service, probe, burst } = setup();
+      if (count === 1) service.recordDispatchedSnapshotRecovery("dev1");
+      expect(probe()).toEqual([]);
+      service.cancelQueuedSnapshotRecovery("dev1");
+      expect(probe()).toEqual(burst);
     });
-    service.processMessage("homie/5/dev1/$state", "ready", { retained: true });
 
-    nowSpy.mockReturnValue(START_TIME + 1);
-    const firstResult = sendBridge("dev1", {
-      event: "service_ping_reply",
-      controller_connected: true,
-      runtime_synchronized: true,
-      bootstrap_phase: "synced",
+    it("starts the retry interval when the last queued frame leaves", () => {
+      const { now, service, config, probe, burst } = setup();
+      const interval = config.pingTimeout * 1000;
+      service.recordDispatchedSnapshotRecovery("dev1");
+      const lastDispatch = START_TIME + interval + 1;
+      now.mockReturnValue(lastDispatch);
+      expect(probe()).toEqual([]);
+      service.recordDispatchedSnapshotRecovery("dev1");
+      now.mockReturnValue(lastDispatch + interval - 1);
+      expect(probe()).toEqual([]);
+      now.mockReturnValue(lastDispatch + interval);
+      expect(probe()).toEqual(burst);
     });
-    expect(getOutputMessages(firstResult, Output.Lsh)).toHaveLength(2);
 
-    nowSpy.mockReturnValue(START_TIME + 2);
-    const secondResult = sendBridge("dev1", {
-      event: "service_ping_reply",
-      controller_connected: true,
-      runtime_synchronized: true,
-      bootstrap_phase: "synced",
+    it("can request a new snapshot when a removed device returns", () => {
+      const { service, ready, probe, burst } = setup();
+      service.updateSystemConfig(createSystemConfig("other"));
+      service.updateSystemConfig(createSystemConfig("dev1"));
+      ready();
+      expect(probe()).toEqual(burst);
     });
-    expect(secondResult.messages[Output.Lsh]).toBeUndefined();
-  });
-
-  it("should allow immediate snapshot recovery requeue when a queued repair is invalidated before dispatch", () => {
-    const nowSpy = mockNow();
-    nowSpy.mockReturnValue(START_TIME);
-
-    const { service, sendBridge } = createLoadedServiceHarness({
-      systemConfig: createSystemConfig("dev1"),
-    });
-    service.processMessage("homie/5/dev1/$state", "ready", { retained: true });
-
-    const firstResult = sendBridge("dev1", {
-      event: "service_ping_reply",
-      controller_connected: true,
-      runtime_synchronized: true,
-      bootstrap_phase: "synced",
-    });
-    expect(getOutputMessages(firstResult, Output.Lsh).map((message) => message.payload)).toEqual([
-      { p: LshProtocol.REQUEST_DETAILS },
-      { p: LshProtocol.REQUEST_STATE },
-    ]);
-
-    service.cancelQueuedSnapshotRecovery("dev1");
-
-    const secondResult = sendBridge("dev1", {
-      event: "service_ping_reply",
-      controller_connected: true,
-      runtime_synchronized: true,
-      bootstrap_phase: "synced",
-    });
-    expect(getOutputMessages(secondResult, Output.Lsh).map((message) => message.payload)).toEqual([
-      { p: LshProtocol.REQUEST_DETAILS },
-      { p: LshProtocol.REQUEST_STATE },
-    ]);
-  });
-
-  it("should allow immediate snapshot recovery requeue when only the first frame of a burst was dispatched", () => {
-    const nowSpy = mockNow();
-    nowSpy.mockReturnValue(START_TIME);
-
-    const { service, sendBridge } = createLoadedServiceHarness({
-      systemConfig: createSystemConfig("dev1"),
-    });
-    service.processMessage("homie/5/dev1/$state", "ready", { retained: true });
-
-    const firstResult = sendBridge("dev1", {
-      event: "service_ping_reply",
-      controller_connected: true,
-      runtime_synchronized: true,
-      bootstrap_phase: "synced",
-    });
-    expect(getOutputMessages(firstResult, Output.Lsh).map((message) => message.payload)).toEqual([
-      { p: LshProtocol.REQUEST_DETAILS },
-      { p: LshProtocol.REQUEST_STATE },
-    ]);
-
-    service.recordDispatchedSnapshotRecovery("dev1", START_TIME + 1);
-    service.cancelQueuedSnapshotRecovery("dev1");
-
-    nowSpy.mockReturnValue(START_TIME + 2);
-    const secondResult = sendBridge("dev1", {
-      event: "service_ping_reply",
-      controller_connected: true,
-      runtime_synchronized: true,
-      bootstrap_phase: "synced",
-    });
-    expect(getOutputMessages(secondResult, Output.Lsh).map((message) => message.payload)).toEqual([
-      { p: LshProtocol.REQUEST_DETAILS },
-      { p: LshProtocol.REQUEST_STATE },
-    ]);
   });
 
   it("should avoid controller pings after a bridge reports controller_connected=false", () => {

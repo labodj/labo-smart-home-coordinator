@@ -124,8 +124,11 @@ export class LshLogicService {
 
   private systemConfig: SystemConfig | null = null;
   private deviceConfigMap: Map<string, DeviceEntry> = new Map();
-  private snapshotRecoveryTimestamps: Map<string, number> = new Map();
-  private queuedSnapshotRecoveryFrames: Map<string, number> = new Map();
+  // A device is either waiting for its queued frames or cooling down after the last dispatch.
+  private readonly snapshotRecovery = new Map<
+    string,
+    { remainingFrames: number } | { dispatchedAt: number }
+  >();
   private unhandledTopicLogCounts: Map<string, number> = new Map();
 
   /**
@@ -231,25 +234,17 @@ export class LshLogicService {
 
   /**
    * Records the real dispatch time of a snapshot recovery command burst. The
-   * retry cooldown starts only once at least one recovery frame has actually
-   * left the adapter.
+   * retry cooldown starts only once the last queued recovery frame has left the adapter.
    * @param deviceName - The device whose snapshot recovery was emitted.
    * @param now - The timestamp of the real dispatch.
    */
   public recordDispatchedSnapshotRecovery(deviceName: string, now = Date.now()): void {
-    const remainingFrames = this.queuedSnapshotRecoveryFrames.get(deviceName);
-    if (remainingFrames === undefined) {
-      this.snapshotRecoveryTimestamps.set(deviceName, now);
+    const recovery = this.snapshotRecovery.get(deviceName);
+    if (recovery && "remainingFrames" in recovery && recovery.remainingFrames > 1) {
+      recovery.remainingFrames--;
       return;
     }
-
-    if (remainingFrames <= 1) {
-      this.queuedSnapshotRecoveryFrames.delete(deviceName);
-      this.snapshotRecoveryTimestamps.set(deviceName, now);
-      return;
-    }
-
-    this.queuedSnapshotRecoveryFrames.set(deviceName, remainingFrames - 1);
+    this.snapshotRecovery.set(deviceName, { dispatchedAt: now });
   }
 
   /**
@@ -258,8 +253,7 @@ export class LshLogicService {
    * @param deviceName - The affected device.
    */
   public cancelQueuedSnapshotRecovery(deviceName: string): void {
-    this.queuedSnapshotRecoveryFrames.delete(deviceName);
-    this.snapshotRecoveryTimestamps.delete(deviceName);
+    this.snapshotRecovery.delete(deviceName);
   }
 
   /**
@@ -405,15 +399,8 @@ export class LshLogicService {
       if (!newDeviceNames.has(name)) this.protocolRecovery.delete(name);
     }
     const clearedWatchdogDevices = this.watchdog.pruneDevices(newDeviceNames);
-    for (const deviceName of Array.from(this.snapshotRecoveryTimestamps.keys())) {
-      if (!newDeviceNames.has(deviceName)) {
-        this._clearSnapshotRecoveryTracking(deviceName);
-      }
-    }
-    for (const deviceName of Array.from(this.queuedSnapshotRecoveryFrames.keys())) {
-      if (!newDeviceNames.has(deviceName)) {
-        this._clearSnapshotRecoveryTracking(deviceName);
-      }
+    for (const deviceName of this.snapshotRecovery.keys()) {
+      if (!newDeviceNames.has(deviceName)) this.snapshotRecovery.delete(deviceName);
     }
 
     const prunedDevices = [];
@@ -449,8 +436,7 @@ export class LshLogicService {
     this.clickManager.clearAll();
     this.protocolRecovery.clear();
     this.watchdog.reset();
-    this.snapshotRecoveryTimestamps.clear();
-    this.queuedSnapshotRecoveryFrames.clear();
+    this.snapshotRecovery.clear();
     this.deviceManager.reset();
     result.stateChanged = result.stateChanged || hadRuntimeState;
     result.registryChanged = result.registryChanged || hadRuntimeState;
@@ -647,13 +633,8 @@ export class LshLogicService {
   private _clearSnapshotRecoveryBackoffIfSatisfied(deviceName: string): void {
     const recoveryPlan = this._buildSnapshotRecoveryPlan(deviceName);
     if (recoveryPlan.reason === null) {
-      this._clearSnapshotRecoveryTracking(deviceName);
+      this.snapshotRecovery.delete(deviceName);
     }
-  }
-
-  private _clearSnapshotRecoveryTracking(deviceName: string): void {
-    this.snapshotRecoveryTimestamps.delete(deviceName);
-    this.queuedSnapshotRecoveryFrames.delete(deviceName);
   }
 
   /**
@@ -664,17 +645,10 @@ export class LshLogicService {
    * @param force - When `true`, bypasses the cooldown for hard recovery edges.
    */
   private _canRequestSnapshotRecovery(deviceName: string, force: boolean): boolean {
-    if (this.queuedSnapshotRecoveryFrames.has(deviceName)) {
-      return false;
-    }
-
-    if (force) {
-      return true;
-    }
-
-    const now = Date.now();
-    const lastRecoveryTime = this.snapshotRecoveryTimestamps.get(deviceName);
-    return lastRecoveryTime === undefined || now - lastRecoveryTime >= this.snapshotRecoveryRetryMs;
+    const recovery = this.snapshotRecovery.get(deviceName);
+    if (!recovery) return true;
+    if ("remainingFrames" in recovery) return false;
+    return force || Date.now() - recovery.dispatchedAt >= this.snapshotRecoveryRetryMs;
   }
 
   private requestSnapshotRecovery(
@@ -688,7 +662,7 @@ export class LshLogicService {
   ): boolean {
     const recoveryPlan = this._buildSnapshotRecoveryPlan(deviceName);
     if (recoveryPlan.reason === null) {
-      this._clearSnapshotRecoveryTracking(deviceName);
+      this.snapshotRecovery.delete(deviceName);
       return false;
     }
 
@@ -696,7 +670,7 @@ export class LshLogicService {
       return false;
     }
 
-    this.queuedSnapshotRecoveryFrames.set(deviceName, recoveryPlan.commands.length);
+    this.snapshotRecovery.set(deviceName, { remainingFrames: recoveryPlan.commands.length });
     appendLshMessages(result, recoveryPlan.commands);
 
     if (recoveryPlan.reason === "details_and_state") {
@@ -1133,7 +1107,7 @@ export class LshLogicService {
     const cameOnline = !bridgeConnectionResult.wasConnected && bridgeConnectionResult.isConnected;
 
     if (wentOffline) {
-      this._clearSnapshotRecoveryTracking(deviceName);
+      this.snapshotRecovery.delete(deviceName);
       this._emitHomieLifecycleAlert(
         result,
         deviceName,
@@ -1181,7 +1155,7 @@ export class LshLogicService {
       const result = createEmptyServiceResult();
       if (existingDevice) {
         this.deviceManager.pruneDevice(deviceName);
-        this._clearSnapshotRecoveryTracking(deviceName);
+        this.snapshotRecovery.delete(deviceName);
         result.stateChanged = true;
         result.registryChanged = true;
       }
@@ -1495,7 +1469,7 @@ export class LshLogicService {
     }
 
     if (!servicePingReply.controller_connected) {
-      this._clearSnapshotRecoveryTracking(deviceName);
+      this.snapshotRecovery.delete(deviceName);
     } else {
       this.requestSnapshotRecovery(
         result,
