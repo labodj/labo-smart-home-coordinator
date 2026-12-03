@@ -36,29 +36,48 @@ through the Node-RED wrapper package.
 
 ## Install
 
+Install [Node.js LTS](https://nodejs.org/en/download) with npm (the package supports Node.js 18 or newer). Open a
+terminal in a new directory and run:
+
 ```bash
+npm init -y
 npm install labo-smart-home-coordinator
 ```
 
-Node.js 18 or newer is required.
-
 ## Run It from the CLI
 
-The CLI owns the MQTT connection for you:
+In a [launcher-created installation](https://github.com/labodj/labo-smart-home#quick-start),
+run the commands below from the installation directory and use
+`--config ./generated/system-config.json`. To try the coordinator on its own,
+save this as `system-config.json` in the directory where you installed the package:
 
-```bash
-npx labo-smart-home-coordinator \
-  --broker mqtt://localhost:1883 \
-  --config ./system-config.json
+```json
+{ "devices": [{ "name": "panel" }] }
 ```
 
-With authentication and MQTT v5:
+Check the file offline:
+
+```bash
+npx labo-smart-home-coordinator --config ./system-config.json --validate-config
+```
+
+A successful check prints `"valid": true`. To start coordination, point the CLI
+at the MQTT broker used by your bridges. This example uses a broker running on
+the same computer:
+
+```bash
+npx labo-smart-home-coordinator --broker mqtt://localhost:1883 --config ./system-config.json
+```
+
+Use the names of your own devices before running against an installation. If
+Node-RED already runs the coordinator for those devices, use that instance.
+
+For an authenticated broker, set `LSH_COORDINATOR_USERNAME` and
+`LSH_COORDINATOR_PASSWORD` in the process environment. For example, with MQTT v5:
 
 ```bash
 npx labo-smart-home-coordinator \
   --broker mqtt://192.168.1.20:1883 \
-  --username homie \
-  --password homie \
   --mqtt-version 5 \
   --config ./system-config.json
 ```
@@ -77,7 +96,9 @@ npx labo-smart-home-coordinator \
 ## Use It as a Library
 
 Use the transport-agnostic runtime when your application already owns MQTT or
-wants to feed messages from another source:
+wants to feed messages from another source. In the example below, your app supplies
+`systemConfig` (the parsed JSON file), its connected `mqttClient` and the
+`routeExternalActors` handler for any non-LSH targets:
 
 ```ts
 import { LaboSmartHomeCoordinator } from "labo-smart-home-coordinator";
@@ -121,8 +142,8 @@ await runtime.start();
 
 ## Minimal Config
 
-The config file lists the LSH devices the coordinator should know about and the
-button actions it should execute.
+The one-device file above is enough for monitoring. To coordinate a button across
+two devices, add their names and the action to the same file:
 
 ```json
 {
