@@ -194,6 +194,11 @@ npm ci
 npm run check
 ```
 
+The standalone suite checks the vendored protocol and wire vectors. Run
+`npm run test:contract` to also compare the core and bridge C++ headers. Place
+`lsh-core` and `lsh-bridge` beside this checkout or set `LSH_CORE_ROOT` and
+`LSH_BRIDGE_ROOT` to their paths. CI pins both revisions in its workflow.
+
 ## License
 
 Apache-2.0. See

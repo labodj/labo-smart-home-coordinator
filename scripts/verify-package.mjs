@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 import { execFile } from "node:child_process";
-import { access, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
+import { access, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { dirname, join, resolve } from "node:path";
+import { basename, dirname, join, resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { promisify } from "node:util";
 
@@ -47,6 +47,15 @@ const main = async () => {
     await mkdir(consumerDir);
 
     const tarball = await pack(packagesDir);
+    const manifest = await run(
+      process.execPath,
+      ["scripts/verify-package-contents.mjs", "--with-doc-links"],
+      {
+        env: { ...process.env, LSH_PACKAGE_ARCHIVE: tarball },
+      },
+    );
+    process.stdout.write(manifest.stdout);
+
     await writeFile(join(consumerDir, "package.json"), JSON.stringify({ private: true }, null, 2));
     await run(npmBin, ["install", "--ignore-scripts", "--no-audit", "--no-fund", tarball], {
       cwd: consumerDir,
@@ -79,6 +88,10 @@ const main = async () => {
       { cwd: consumerDir },
     );
 
+    if (process.env.LSH_PACKAGE_OUTPUT) {
+      await mkdir(process.env.LSH_PACKAGE_OUTPUT, { recursive: true });
+      await copyFile(tarball, join(process.env.LSH_PACKAGE_OUTPUT, basename(tarball)));
+    }
     console.log(`Verified local standalone package install from ${tarball}`);
   } finally {
     await rm(tempRoot, { recursive: true, force: true });
