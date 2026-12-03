@@ -45,54 +45,12 @@ path, device `ingresso` publishes on topics such as `LSH/ingresso/state`.
 At this stage no button controls anything yet. The coordinator will subscribe,
 track lifecycle, validate snapshots and run health checks for the device.
 
-## Commented Example
+## Long-click example
 
-JSON files cannot contain comments, so this block is `jsonc` for explanation.
-Use the copyable JSON block below in real files.
-
-```jsonc
-{
-  // Every known LSH controller goes here.
-  "devices": [
-    {
-      // Device id. It must be the exact MQTT segment used by the device.
-      "name": "ingresso",
-
-      // Actions fired by normal long-click events from this device.
-      "longClickButtons": [
-        {
-          // Physical button id reported by the controller.
-          "id": 1,
-
-          // LSH devices controlled by this click.
-          "actors": [
-            {
-              // Target device. It must also exist in devices[].
-              "name": "cucina",
-
-              // true means "control the whole target device".
-              "allActuators": true,
-
-              // Must be empty when allActuators is true.
-              "actuators": [],
-            },
-          ],
-
-          // Optional non-LSH targets. The coordinator emits an intent for them.
-          "otherActors": ["zigbee_table_lamp"],
-        },
-      ],
-    },
-
-    // A target device can be listed without local buttons.
-    {
-      "name": "cucina",
-    },
-  ],
-}
-```
-
-Copyable JSON:
+Save this JSON in your system config file. Button 1 on `ingresso` controls
+all actuators on `cucina`, so `actuators` is empty. Both device names must
+match their MQTT topic segments. The optional `otherActors` entry emits an
+intent for the external lamp.
 
 ```json
 {

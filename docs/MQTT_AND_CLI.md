@@ -15,6 +15,19 @@ fit.
 
 ## Basic Run
 
+Install Node.js with npm. In an empty working directory, download the
+[minimal system configuration](../examples/system-config.minimal.json) with
+GitHub's **Download raw file** button and save it as `system-config.json`.
+If you used the LSH launcher, use your installation's
+`generated/system-config.json` instead. Validate the file before starting MQTT:
+
+```bash
+npx labo-smart-home-coordinator --config ./system-config.json --validate-config
+```
+
+Look for `"valid": true`. Then start the coordinator with your broker address.
+The examples below assume the downloaded file and a broker on this computer.
+
 ```bash
 npx labo-smart-home-coordinator \
   --broker mqtt://localhost:1883 \
@@ -46,12 +59,14 @@ npx labo-smart-home-coordinator \
   --config ./system-config.json
 ```
 
-Equivalent environment variables:
+In Bash, replace the example address and credentials with your broker settings.
+These assignments apply to the command on the final line:
 
 ```bash
-LSH_COORDINATOR_MQTT_URL=mqtt://192.168.1.20:1883
-LSH_COORDINATOR_USERNAME=homie
-LSH_COORDINATOR_PASSWORD=homie
+LSH_COORDINATOR_MQTT_URL=mqtt://192.168.1.20:1883 \
+LSH_COORDINATOR_USERNAME=homie \
+LSH_COORDINATOR_PASSWORD=homie \
+npx labo-smart-home-coordinator --config ./system-config.json
 ```
 
 ## MQTT v5
