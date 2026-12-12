@@ -18,17 +18,17 @@ permissions:
 
 jobs:
   quality:
-    name: Quality (Node LTS)
+    name: Quality (Node 26)
     runs-on: ubuntu-latest
     timeout-minutes: 15
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
 
-      - name: Use Node.js LTS
+      - name: Use Node.js 26
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
-          node-version: "lts/*"
+          node-version: "26"
           cache: "npm"
 
       - name: Install dependencies
@@ -43,7 +43,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: labodj/lsh-core
-          ref: c3bab139fb2fc204b832d8a4f7c5b61e590824e1 # lsh-core v4.0.4
+          ref: aca1cc0395bb259c8049b68f10c798e068a4406a # lsh-core v4.0.5
           path: .contracts/lsh-core
           persist-credentials: false
 
@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: labodj/lsh-bridge
-          ref: 31ba0c4bba43f8e2431074f7d101e3a4906835fb # lsh-bridge v1.9.6
+          ref: 4e8aaa3ae9c392a1b386fd60b1997ee1291c0604 # lsh-bridge v1.9.7
           path: .contracts/lsh-bridge
           persist-credentials: false
 
@@ -61,18 +61,37 @@ jobs:
           LSH_BRIDGE_ROOT: .contracts/lsh-bridge
         run: npm run test:contract
 
-      - name: Set up minimum consumer runtime
+      - name: Diagnose open handles before release
+        if: startsWith(github.ref, 'refs/tags/v')
+        run: npm run test:handles
+
+      - name: Set up Node 18 for the installed package
         uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
         with:
           node-version: "18"
           package-manager-cache: false
 
-      - name: Load the tested package on Node 18
+      - name: Process a message on Node 18
         working-directory: ${{ runner.temp }}/tested-package
         run: |
-          npm install --prefix "$RUNNER_TEMP/consumer" --no-audit --no-fund ./*.tgz
-          cd "$RUNNER_TEMP/consumer"
-          node -e "require('labo-smart-home-coordinator')"
+          consumer=$(mktemp -d)
+          npm install --prefix "$consumer" --ignore-scripts --no-audit --no-fund ./*.tgz
+          cd "$consumer"
+          node < "$GITHUB_WORKSPACE/.github/scripts/test-consumer.cjs"
+
+      - name: Set up Node 20 for the installed package
+        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
+        with:
+          node-version: "20"
+          package-manager-cache: false
+
+      - name: Process a message on Node 20
+        working-directory: ${{ runner.temp }}/tested-package
+        run: |
+          consumer=$(mktemp -d)
+          npm install --prefix "$consumer" --ignore-scripts --no-audit --no-fund ./*.tgz
+          cd "$consumer"
+          node < "$GITHUB_WORKSPACE/.github/scripts/test-consumer.cjs"
 
       - name: Save tested release package
         if: startsWith(github.ref, 'refs/tags/v')
@@ -102,9 +121,6 @@ jobs:
 
       - name: Install dependencies
         run: npm ci
-
-      - name: Build project
-        run: npm run build
 
       - name: Run tests
         run: npm test

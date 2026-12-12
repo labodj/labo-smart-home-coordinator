@@ -13,6 +13,7 @@ import {
 import { spec, type ProtocolSpec } from "./helpers/protocolSpec";
 
 type GoldenPayloads = {
+  wireVectors: Record<string, { payload: Record<string, unknown>; msgpack: string }>;
   payloads: Record<string, Record<string, unknown>>;
 };
 
@@ -23,9 +24,7 @@ const GOLDEN_PATH = resolve(
 const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as GoldenPayloads;
 
 describe("vendored v3 wire vectors", () => {
-  const { wireVectors } = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as {
-    wireVectors: Record<string, { payload: Record<string, unknown>; msgpack: string }>;
-  };
+  const { wireVectors } = golden;
   const codec = new LshCodec();
   it.each(Object.entries(wireVectors))("%s round-trips MQTT bytes and JSON", (_name, v) => {
     const raw = Buffer.from(v.msgpack, "hex");

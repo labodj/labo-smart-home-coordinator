@@ -1,6 +1,6 @@
 /**
  * Auto-generated from shared/lsh_protocol.json.
- * Do not edit manually. Run tools/generate_lsh_protocol.py instead.
+ * Do not edit manually. Run python3 tools/update_lsh_protocol.py from the consumer root.
  */
 
 export const LSH_PROTOCOL_SPEC_REVISION = 2026111901 as const;
