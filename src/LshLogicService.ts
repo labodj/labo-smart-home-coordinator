@@ -6,6 +6,7 @@
  * makes the core logic pure, portable, and easy to test.
  */
 
+import { bridgeRecovery } from "./bridgeRecovery";
 import { DeviceRegistryManager } from "./DeviceRegistryManager";
 import { ClickTransactionManager } from "./ClickTransactionManager";
 import {
@@ -1468,13 +1469,18 @@ export class LshLogicService {
       );
     }
 
-    if (!servicePingReply.controller_connected) {
+    const recovery = bridgeRecovery(
+      servicePingReply.controller_connected,
+      servicePingReply.runtime_synchronized,
+      snapshotInvalidated,
+    );
+    if (recovery === "cancel") {
       this.snapshotRecovery.delete(deviceName);
     } else {
       this.requestSnapshotRecovery(
         result,
         deviceName,
-        snapshotInvalidated
+        recovery === "refresh"
           ? {
               detailsAndState: `Bridge '${deviceName}' reported an unsynchronized runtime cache. Requesting a fresh authoritative snapshot immediately.`,
               stateOnly: `Bridge '${deviceName}' reported an unsynchronized runtime cache. Requesting a fresh authoritative state immediately.`,
@@ -1483,7 +1489,7 @@ export class LshLogicService {
               detailsAndState: `Bridge '${deviceName}' confirmed the controller path is up. Requesting the missing authoritative snapshot data.`,
               stateOnly: `Bridge '${deviceName}' confirmed the controller path is up. Requesting the missing authoritative state.`,
             },
-        snapshotInvalidated,
+        recovery === "refresh",
       );
     }
 
