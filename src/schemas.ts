@@ -219,7 +219,7 @@ const buttonActionSchema = {
     otherActors: {
       type: "array",
       description: "A list of secondary actor names (e.g., Tasmota, Zigbee devices).",
-      items: nonEmptyStringSchema,
+      items: { ...nonEmptyStringSchema, pattern: "\\S" },
       uniqueItems: true,
     },
   },
@@ -574,16 +574,20 @@ export function createAppValidators(): AppValidators {
 }
 
 /**
- * Validates a parsed system configuration and throws a concise CLI error.
+ * Report the same JSON paths in the CLI and the running coordinator.
+ * A long-lived runtime can reuse its compiled validator across reloads.
  */
-export const validateSystemConfigOrThrow = (systemConfig: SystemConfig): void => {
-  const validators = createAppValidators();
-  if (validators.validateSystemConfig(systemConfig)) {
+export const validateSystemConfigOrThrow = (
+  systemConfig: SystemConfig,
+  validate = createAppValidators().validateSystemConfig,
+): void => {
+  if (validate(systemConfig)) {
     return;
   }
 
   const errorText =
-    validators.validateSystemConfig.errors?.map((error) => error.message).join(", ") ??
-    "unknown validation error";
+    validate.errors
+      ?.map((error) => [error.instancePath || "/", error.message].join(" "))
+      .join(", ") ?? "unknown validation error";
   throw new Error(`Invalid coordinator config: ${errorText}`);
 };

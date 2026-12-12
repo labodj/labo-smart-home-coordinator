@@ -1,8 +1,17 @@
-import { createAppValidators } from "../schemas";
+import { createAppValidators, validateSystemConfigOrThrow } from "../schemas";
 import { ClickType, LSH_WIRE_PROTOCOL_MAJOR, LshProtocol } from "../types";
 
 describe("schemas", () => {
   const validators = createAppValidators();
+  it("reports the exact secondary actor that contains only whitespace", () => {
+    const action = { id: 1, otherActors: ["living room", " \t"] };
+    const config = { devices: [{ name: "panel", longClickButtons: [action] }] };
+    expect(() => validateSystemConfigOrThrow(config)).toThrow(
+      "/devices/0/longClickButtons/0/otherActors/1",
+    );
+    action.otherActors.pop();
+    expect(() => validateSystemConfigOrThrow(config)).not.toThrow();
+  });
   const documentedBridgeDiagnosticCounters = [
     "pending_ms",
     "mutation_count",

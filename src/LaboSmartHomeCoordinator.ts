@@ -13,7 +13,7 @@ import { normalizeCoordinatorOptions } from "./config";
 import type { CoordinatorOptionsInput } from "./config";
 import { LshCodec } from "./LshCodec";
 import { LshLogicService } from "./LshLogicService";
-import { createAppValidators } from "./schemas";
+import { createAppValidators, validateSystemConfigOrThrow } from "./schemas";
 import { buildCoordinatorMqttSubscriptions } from "./subscriptions";
 import { buildTopicSetSignature, normalizeInboundTopic } from "./topic-helpers";
 import { LshProtocol, Output } from "./types";
@@ -128,6 +128,7 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
   private readonly logger?: CoordinatorLogger;
   private readonly service: LshLogicService;
   private readonly codec = new LshCodec();
+  private readonly validators = createAppValidators();
 
   private cleanupInterval: NodeJS.Timeout | null = null;
   private watchdogInterval: NodeJS.Timeout | null = null;
@@ -174,7 +175,7 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
         pingTimeout: this.options.pingTimeout,
       },
       runtimeOptions.otherActorStateReader ?? new EmptyOtherActorStateReader(),
-      createAppValidators(),
+      this.validators,
     );
   }
 
@@ -277,13 +278,11 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
   }
 
   private applySystemConfig(config: SystemConfig, mode: ConfigLoadMode): void {
-    const validators = createAppValidators();
-    if (!validators.validateSystemConfig(config)) {
-      const errorText =
-        validators.validateSystemConfig.errors?.map((error) => error.message).join(", ") ??
-        "unknown validation error";
+    try {
+      validateSystemConfigOrThrow(config, this.validators.validateSystemConfig);
+    } catch (error) {
       this.setStatus("config_error");
-      throw new Error(`Invalid coordinator config: ${errorText}`);
+      throw error;
     }
 
     if (mode === "startup") {

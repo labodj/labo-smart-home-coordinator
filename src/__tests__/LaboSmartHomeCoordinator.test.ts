@@ -761,7 +761,12 @@ describe("LaboSmartHomeCoordinator", () => {
         coordinator.updateSystemConfig({
           devices: [{ name: "bad/name" }],
         }),
-      ).toThrow("Invalid coordinator config");
+      ).toThrow("/devices/0/name");
+      expect(() =>
+        coordinator.updateSystemConfig({
+          devices: [{ name: "panel", longClickButtons: [{ id: 1, otherActors: [" "] }] }],
+        }),
+      ).toThrow("/devices/0/longClickButtons/0/otherActors/0");
       expect(coordinator.getSystemConfig()).toEqual(systemConfig);
     } finally {
       await coordinator.stop();

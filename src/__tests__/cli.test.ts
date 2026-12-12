@@ -154,12 +154,16 @@ describe("CLI helpers", () => {
   });
 
   it("parses every supported boolean spelling for TLS verification", () => {
-    expect(
-      parseCliArgs([], { LSH_COORDINATOR_MQTT_REJECT_UNAUTHORIZED: "yes" }).rejectUnauthorized,
-    ).toBe(true);
-    expect(
-      parseCliArgs([], { LSH_COORDINATOR_MQTT_REJECT_UNAUTHORIZED: "no" }).rejectUnauthorized,
-    ).toBe(false);
+    for (const [value, expected] of [
+      ["YES", true],
+      ["No", false],
+      ["1", true],
+      ["0", false],
+    ] as const) {
+      expect(
+        parseCliArgs([], { LSH_COORDINATOR_MQTT_REJECT_UNAUTHORIZED: value }).rejectUnauthorized,
+      ).toBe(expected);
+    }
     expect(parseCliArgs(["--reject-unauthorized", "1"], {}).rejectUnauthorized).toBe(true);
     expect(parseCliArgs(["--reject-unauthorized", "0"], {}).rejectUnauthorized).toBe(false);
   });
