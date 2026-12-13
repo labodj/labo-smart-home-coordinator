@@ -6,6 +6,7 @@
  * makes the core logic pure, portable, and easy to test.
  */
 
+import { ClickValidationError, selectClickActors, validateClickActor } from "./clickValidation";
 import { bridgeRecovery } from "./bridgeRecovery";
 import { DeviceRegistryManager } from "./DeviceRegistryManager";
 import { ClickTransactionManager } from "./ClickTransactionManager";
@@ -69,21 +70,7 @@ function hasZeroUnusedPackedTailBits(packedBytes: number[], numActuators: number
   return (lastByte & ~allowedTailMask) === 0;
 }
 
-/**
- * Custom error for handling click validation failures gracefully. This allows
- * the service to distinguish between different failure types and provide
- * specific feedback to the device.
- * @internal
- */
-export class ClickValidationError extends Error {
-  constructor(
-    public readonly reason: string,
-    public readonly failoverType: "general" | "click",
-  ) {
-    super(reason);
-    this.name = "ClickValidationError";
-  }
-}
+export { ClickValidationError };
 
 /**
  * @class LshLogicService
@@ -1610,36 +1597,16 @@ export class LshLogicService {
     return result;
   }
 
-  /**
-   * Validates a new network click request against the current system state and configuration.
-   * This method uses guard clauses and throws a `ClickValidationError` on failure.
-   * @returns An object with the validated actors if successful.
-   * @throws {ClickValidationError} If the validation fails for any reason.
-   * @internal
-   */
   private _validateClickRequest(
     deviceName: string,
     buttonId: number,
     clickType: ClickType,
   ): { actors: Actor[]; otherActors: string[] } {
-    const deviceConfig = this.deviceConfigMap.get(deviceName);
-    const clickTypeKey =
-      clickType === ClickType.Long ? "longClickButtons" : "superLongClickButtons";
-    const buttonConfig = deviceConfig?.[clickTypeKey]?.find((btn) => btn.id === buttonId);
-
-    if (!buttonConfig)
-      throw new ClickValidationError("No action configured for this button.", "click");
-
-    const normalizedActors = normalizeActors(buttonConfig.actors ?? []);
-    const { otherActors = [] } = buttonConfig;
-    if (normalizedActors.length === 0 && otherActors.length === 0)
-      throw new ClickValidationError("Action configured with no targets.", "click");
-
-    for (const actor of normalizedActors) {
+    const targets = selectClickActors(this.deviceConfigMap.get(deviceName), buttonId, clickType);
+    for (const actor of targets.actors) {
       this._assertActorCanHandleClick(actor, clickType);
     }
-
-    return { actors: normalizedActors, otherActors };
+    return targets;
   }
 
   private _assertActorCanHandleClick(actor: Actor, clickType: ClickType): void {
@@ -1649,81 +1616,7 @@ export class LshLogicService {
         "click",
       );
     }
-    const device = this.deviceManager.getDevice(actor.name);
-    if (!device) {
-      throw new ClickValidationError(
-        `Target actor '${actor.name}' is unknown to the registry.`,
-        "click",
-      );
-    }
-
-    if (!device.bridgeConnected) {
-      throw new ClickValidationError(`Target actor '${actor.name}' bridge is offline.`, "click");
-    }
-
-    if (!device.connected) {
-      throw new ClickValidationError(
-        `Target actor '${actor.name}' controller is offline or not responding.`,
-        "click",
-      );
-    }
-
-    if (device.isStale) {
-      throw new ClickValidationError(
-        `Target actor '${actor.name}' is stale after a timed-out ping.`,
-        "click",
-      );
-    }
-
-    if (!device.isHealthy) {
-      throw new ClickValidationError(`Target actor '${actor.name}' is unhealthy.`, "click");
-    }
-
-    if (device.lastDetailsTime === 0) {
-      throw new ClickValidationError(
-        `Target actor '${actor.name}' has unknown device details.`,
-        "click",
-      );
-    }
-
-    // Keep distributed click handling intentionally simple: if the action needs
-    // an authoritative local state snapshot, reject it before sending ACK rather
-    // than trying to recover mid-transaction.
-    if (this._actorRequiresAuthoritativeState(actor, clickType) && device.lastStateTime === 0) {
-      throw new ClickValidationError(
-        `Target actor '${actor.name}' has no authoritative actuator state yet.`,
-        "click",
-      );
-    }
-
-    if (device.actuatorsIDs.length === 0) {
-      throw new ClickValidationError(`Target actor '${actor.name}' has no actuators.`, "click");
-    }
-
-    if (actor.allActuators) {
-      return;
-    }
-
-    if (actor.actuators.length === 0) {
-      throw new ClickValidationError(
-        `Target actor '${actor.name}' has no actuator IDs configured.`,
-        "click",
-      );
-    }
-
-    const invalidActuatorIds = actor.actuators.filter(
-      (actuatorId) => device.actuatorIndexes[actuatorId] === undefined,
-    );
-    if (invalidActuatorIds.length > 0) {
-      throw new ClickValidationError(
-        `Target actor '${actor.name}' references unknown actuator ID(s): ${invalidActuatorIds.join(", ")}.`,
-        "click",
-      );
-    }
-  }
-
-  private _actorRequiresAuthoritativeState(actor: Actor, clickType: ClickType): boolean {
-    return clickType === ClickType.Long || !actor.allActuators;
+    validateClickActor(actor, clickType, this.deviceManager.getDevice(actor.name));
   }
 
   private _buildActorBooleanStates(

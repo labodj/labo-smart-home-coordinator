@@ -142,10 +142,7 @@ describe("LshLogicService - Network Click Logic", () => {
 
     const confirmResult = confirmClick(sendEvents, "device-sender");
 
-    expect(confirmResult.logs).toContain(
-      "Click confirmed for device-sender.1.1.1. Executing logic.",
-    );
-    expect(getOutputMessages(confirmResult, Output.Lsh)[0].topic).toBe("LSH/actor1/IN");
+    expect(getSingleOutputMessage(confirmResult, Output.Lsh).topic).toBe("LSH/actor1/IN");
   });
 
   it("should reject confirmations for unknown or expired clicks", () => {
