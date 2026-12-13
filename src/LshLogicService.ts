@@ -385,7 +385,8 @@ export class LshLogicService {
       );
     }
 
-    this.systemConfig = newConfig;
+    // Keep indexes and nested button actions tied to the same validated snapshot.
+    this.systemConfig = structuredClone(newConfig);
     this.deviceConfigMap.clear();
     this.unhandledTopicLogCounts.clear();
     // Simplicity over improbable race handling: any successful config load invalidates

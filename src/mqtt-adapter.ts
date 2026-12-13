@@ -189,11 +189,13 @@ export class LaboSmartHomeCoordinatorMqtt {
   }
 
   public reloadSystemConfig(systemConfig: SystemConfig): Promise<void> {
+    // Broker operations yield before the coordinator adopts the same config.
+    const snapshot = structuredClone(systemConfig);
     return this.runLifecycle(async () => {
       const client = this.client;
       if (client) {
-        validateSystemConfigOrThrow(systemConfig);
-        const next = buildCoordinatorMqttSubscriptions(this.coordinator.getOptions(), systemConfig);
+        validateSystemConfigOrThrow(snapshot);
+        const next = buildCoordinatorMqttSubscriptions(this.coordinator.getOptions(), snapshot);
         const removed = removedSubscriptionTopics(this.brokerSubscriptions, next);
         // A partial acknowledgement can leave any attempted filter active.
         // Remember them until both broker operations have succeeded.
@@ -202,7 +204,7 @@ export class LaboSmartHomeCoordinatorMqtt {
         if (removed.length > 0) await client.unsubscribeAsync(removed);
         this.brokerSubscriptions = next;
       }
-      await this.coordinator.updateSystemConfig(systemConfig);
+      await this.coordinator.updateSystemConfig(snapshot);
     });
   }
 

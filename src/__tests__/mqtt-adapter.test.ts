@@ -393,6 +393,30 @@ describe("LaboSmartHomeCoordinatorMqtt", () => {
     expect(client.endAsync).toHaveBeenCalledTimes(1);
   });
 
+  it("uses the same reload snapshot for broker subscriptions and the active config", async () => {
+    const { client } = createMockClient();
+    const runtime = new LaboSmartHomeCoordinatorMqtt({
+      brokerUrl: "mqtt://localhost",
+      systemConfig,
+      clientFactory: jest.fn().mockResolvedValue(client),
+    });
+    await runtime.start();
+    try {
+      const next = { devices: [{ name: "target" }] };
+      jest.spyOn(client, "subscribeAsync").mockImplementationOnce(() => {
+        next.devices[0].name = "changed";
+        return Promise.resolve();
+      });
+      await runtime.reloadSystemConfig(next);
+      expect(client.subscribeAsync).toHaveBeenLastCalledWith(
+        expect.objectContaining({ "LSH/target/conf": { qos: 2 } }),
+      );
+      expect(runtime.getCoordinator().getSubscriptions()).toHaveProperty("LSH/target/conf");
+    } finally {
+      await runtime.stop();
+    }
+  });
+
   it("reloads runtime config and reconciles broker subscriptions", async () => {
     const { client } = createMockClient();
     const runtime = new LaboSmartHomeCoordinatorMqtt({

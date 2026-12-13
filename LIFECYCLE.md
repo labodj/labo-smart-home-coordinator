@@ -87,8 +87,14 @@ Instead, the runtime:
 - defers that recovery if startup verification is still pending;
 - recomputes MQTT subscriptions from the new device set.
 
-If validation fails, `updateSystemConfig` throws and the active runtime keeps the
-last valid config.
+The coordinator owns a snapshot of the validated configuration. Changing the
+input object afterwards has no effect on subscriptions or button actions.
+If validation fails, `updateSystemConfig` throws and the active runtime keeps
+its last valid configuration and status.
+
+An invalid first start reports `config_error`. Supply a valid configuration
+with `updateSystemConfig`, then call `start()` to begin verification and
+start the timers. Repeated starts while running have no effect.
 
 ## Watchdog
 

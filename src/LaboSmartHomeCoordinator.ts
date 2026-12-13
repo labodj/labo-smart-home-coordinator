@@ -211,7 +211,7 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
   }
 
   public start(): Promise<void> {
-    if (this.status !== "stopped") {
+    if (this.status !== "stopped" && this.status !== "config_error") {
       return Promise.resolve();
     }
 
@@ -281,7 +281,7 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
     try {
       validateSystemConfigOrThrow(config, this.validators.validateSystemConfig);
     } catch (error) {
-      this.setStatus("config_error");
+      if (mode === "startup") this.setStatus("config_error");
       throw error;
     }
 
@@ -301,8 +301,9 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
 
     if (mode === "startup") {
       this.scheduleInitialVerification();
-    } else if (this.status === "stopped") {
-      // The next start will recover the latest configuration.
+    } else if (this.status === "stopped" || this.status === "config_error") {
+      // A corrected first start still needs start() to install the timers.
+      if (this.status === "config_error") this.setStatus("stopped");
       return;
     } else if (this.isStartupRecoveryStillPending()) {
       this.runtimeRecoveryQueuedAfterStartup = true;

@@ -117,6 +117,85 @@ describe("LaboSmartHomeCoordinator", () => {
     }
   });
 
+  it("owns the validated device and nested button configuration across startup and reload", async () => {
+    const initial = structuredClone(systemConfig);
+    const coordinator = createCoordinator(initial);
+    await coordinator.start();
+    try {
+      initial.devices[0].name = "changed";
+      initial.devices[0].longClickButtons?.[0].actors?.pop();
+      expect(coordinator.getSubscriptions()).toHaveProperty("LSH/source/conf");
+      expect(coordinator.getSystemConfig()).toEqual(systemConfig);
+
+      const next = structuredClone(systemConfig);
+      next.devices[0].name = "replacement";
+      const expected = structuredClone(next);
+      await coordinator.updateSystemConfig(next);
+      next.devices[0].longClickButtons?.splice(0);
+      next.devices.pop();
+      expect(coordinator.getSubscriptions()).toHaveProperty("LSH/target/conf");
+      expect(coordinator.getSystemConfig()).toEqual(expected);
+    } finally {
+      await coordinator.stop();
+    }
+  });
+
+  it("keeps the active status and subscriptions when a runtime config is rejected", async () => {
+    jest.useFakeTimers();
+    const coordinator = createCoordinator(systemConfig, {
+      initialStateTimeout: 0.001,
+      pingTimeout: 0.001,
+    });
+    const statuses: string[] = [];
+    coordinator.on("status", (status) => statuses.push(status));
+    await coordinator.start();
+    try {
+      await jest.advanceTimersByTimeAsync(3000);
+      await coordinator.flush();
+      const before = coordinator.getSubscriptions();
+      expect(() => coordinator.updateSystemConfig({ devices: [{ name: "bad/name" }] })).toThrow(
+        "Invalid coordinator config",
+      );
+      expect(coordinator.getSubscriptions()).toEqual(before);
+      expect(statuses.at(-1)).toBe("ready");
+      await coordinator.updateSystemConfig({ devices: [{ name: "replacement" }] });
+      expect(coordinator.getSubscriptions()).toHaveProperty("LSH/replacement/conf");
+      expect(statuses).not.toContain("config_error");
+    } finally {
+      await coordinator.stop();
+    }
+  });
+
+  it("starts timers once after correcting a failed first start", async () => {
+    jest.useFakeTimers();
+    const coordinator = createCoordinator(
+      { devices: [{ name: "bad/name" }] },
+      { initialStateTimeout: 0.001, pingTimeout: 0.001 },
+    );
+    const statuses: string[] = [];
+    const logs: string[] = [];
+    coordinator.on("status", (status) => statuses.push(status));
+    coordinator.on("log", (message) => logs.push(message));
+    try {
+      expect(() => coordinator.start()).toThrow("Invalid coordinator config");
+      expect(statuses.at(-1)).toBe("config_error");
+      await coordinator.updateSystemConfig({ devices: [{ name: "source" }] });
+      expect(jest.getTimerCount()).toBe(0);
+      await coordinator.start();
+      await coordinator.start();
+      await jest.advanceTimersByTimeAsync(3000);
+      await coordinator.flush();
+      expect(statuses.at(-1)).toBe("ready");
+      expect(
+        logs.filter((message) => message === "Running initial device state verification."),
+      ).toHaveLength(1);
+      expect(jest.getTimerCount()).toBe(2);
+    } finally {
+      await coordinator.stop();
+      expect(jest.getTimerCount()).toBe(0);
+    }
+  });
+
   it("turns a confirmed distributed click into MQTT command events", async () => {
     const coordinator = createCoordinator();
     const mqttMessages: MqttMessage[] = [];
