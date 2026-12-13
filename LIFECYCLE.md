@@ -155,7 +155,10 @@ The coordinator serializes immediate outputs through one internal queue.
 - Config updates invalidate stale low-priority queued traffic from older config
   generations.
 
-The MQTT adapter uses the same sequencing when publishing to the broker.
+The MQTT adapter publishes in emission order. It can process the next input
+while a broker acknowledgement is pending. `flush()` waits for queued inputs
+and their outputs. Once disconnection begins, the adapter ignores new broker
+input, finishes pending publications and then closes the client.
 
 ## Alerts
 

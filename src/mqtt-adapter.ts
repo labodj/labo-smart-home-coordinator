@@ -90,11 +90,11 @@ export class LaboSmartHomeCoordinatorMqtt {
   private readonly clientFactory: CoordinatorMqttClientFactory;
   private brokerSubscriptions: CoordinatorSubscriptionMap = {};
   private client: CoordinatorMqttClient | null = null;
-  // Inbound MQTT handling and outbound publishes share one queue. This avoids
-  // subtle reordering when processing an inbound frame synchronously emits a
-  // command that must be published before the next broker message is handled.
+  private acceptingInput = false;
   private lifecycle: Promise<void> = Promise.resolve();
+  // Preserve order in each direction without blocking input on broker acknowledgements.
   private messageQueue: Promise<void> = Promise.resolve();
+  private publishQueue: Promise<void> = Promise.resolve();
 
   public constructor(private readonly options: LaboSmartHomeCoordinatorMqttOptions) {
     this.coordinator = new LaboSmartHomeCoordinator({
@@ -128,8 +128,9 @@ export class LaboSmartHomeCoordinatorMqtt {
 
     const client = await this.clientFactory(this.options.brokerUrl, this.options.mqttOptions);
     this.client = client;
+    this.acceptingInput = true;
     client.on("message", (topic, payload, packet) => {
-      if (this.client !== client) return;
+      if (!this.acceptingInput || this.client !== client) return;
       // MQTT clients deliver Buffer payloads. The coordinator boundary handles
       // JSON decoding, retained metadata and validation, keeping this adapter
       // intentionally thin.
@@ -169,8 +170,10 @@ export class LaboSmartHomeCoordinatorMqtt {
   }
 
   private async disconnect(): Promise<void> {
+    this.acceptingInput = false;
     await this.flush();
     await this.coordinator.stop();
+    await this.publishQueue;
     const client = this.client;
     this.client = null;
     if (client) {
@@ -181,6 +184,8 @@ export class LaboSmartHomeCoordinatorMqtt {
   public async flush(): Promise<void> {
     await this.messageQueue;
     await this.coordinator.flush();
+    // Handling an input may have queued multiple publications since flush began.
+    await this.publishQueue;
   }
 
   public reloadSystemConfig(systemConfig: SystemConfig): Promise<void> {
@@ -237,7 +242,7 @@ export class LaboSmartHomeCoordinatorMqtt {
       }
     };
 
-    this.messageQueue = this.messageQueue.then(runPublish, runPublish);
+    this.publishQueue = this.publishQueue.then(runPublish, runPublish);
   }
 
   private async publishMqttMessage(message: MqttMessage): Promise<void> {
