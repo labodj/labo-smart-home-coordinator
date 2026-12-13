@@ -351,8 +351,8 @@ export const parseCliArgs = (args: string[], env: NodeJS.ProcessEnv = process.en
     switch (arg) {
       case "--help":
         process.stdout.write(HELP);
-        process.exit(0);
-        break;
+        return process.exit(0);
+
       case "--broker":
         options.brokerUrl = takeValue(args, index, arg);
         index += 1;

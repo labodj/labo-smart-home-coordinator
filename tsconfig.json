@@ -20,6 +20,9 @@
 
     // --- Strictness & Best Practices ---
     "strict": true,
+    "noImplicitOverride": true,
+    "allowUnreachableCode": false,
+    "allowUnusedLabels": false,
     "skipLibCheck": true,
     "noUnusedLocals": true,
     "noUnusedParameters": true,
