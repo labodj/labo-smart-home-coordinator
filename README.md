@@ -1,21 +1,26 @@
 # Labo Smart Home Coordinator
 
 [![npm](https://img.shields.io/npm/v/labo-smart-home-coordinator.svg)](https://www.npmjs.com/package/labo-smart-home-coordinator)
-[![npm downloads](https://img.shields.io/npm/dm/labo-smart-home-coordinator.svg)](https://www.npmjs.com/package/labo-smart-home-coordinator)
 [![CI](https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml)
-[![Node.js](https://img.shields.io/node/v/labo-smart-home-coordinator.svg)](https://www.npmjs.com/package/labo-smart-home-coordinator)
 [![Latest Release](https://img.shields.io/github/v/release/labodj/labo-smart-home-coordinator?display_name=tag&sort=semver)](https://github.com/labodj/labo-smart-home-coordinator/releases/latest)
-[![License](https://img.shields.io/github/license/labodj/labo-smart-home-coordinator.svg)](https://github.com/labodj/labo-smart-home-coordinator/blob/main/LICENSE)
 
-[![works with MQTT Homie](https://homieiot.github.io/img/works-with-homie.svg "works with MQTT Homie")](https://homieiot.github.io/)
+**[Start with Labo Smart Home](https://github.com/labodj/labo-smart-home#quick-start)** · [Command reference](https://github.com/labodj/labo-smart-home/blob/main/COMMANDS.md)
 
-`labo-smart-home-coordinator` is the standalone TypeScript runtime for the
-public LSH MQTT coordination contract. It listens to LSH device telemetry, keeps
-a live registry, validates distributed long-click actions, emits actuator
-commands, publishes alerts, and exposes generic intents for non-LSH devices.
+Use the standalone coordinator to let a long press in one room switch a light in another. Skip it for local buttons or if Node-RED already runs LSH logic for these devices.
 
-In practical terms, it answers one careful question: a button was long-pressed,
-so what can be switched with the state available right now?
+**Try a distributed action.** Configure [two rooms and a long press](https://github.com/labodj/labo-smart-home/blob/main/examples/README.md#control-another-room). With Node.js installed, validate the generated file from the installation folder.
+
+```bash
+npx labo-smart-home-coordinator --config generated/system-config.json --validate-config
+```
+
+To enable actions on a test broker running on this computer, start the service.
+
+```bash
+npx labo-smart-home-coordinator --broker mqtt://localhost:1883 --config generated/system-config.json
+```
+
+Check that both controllers appear, then hold the hall button and watch the other room's light. For authentication and service options see [Run it from the CLI](#run-it-from-the-cli).
 
 ## Why This Exists
 
