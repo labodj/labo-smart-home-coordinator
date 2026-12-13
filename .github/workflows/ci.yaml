@@ -43,7 +43,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: labodj/lsh-core
-          ref: aca1cc0395bb259c8049b68f10c798e068a4406a # lsh-core v4.0.5
+          ref: 77b1da06dc67f895ee62f90e0a36f66b5ef46d13 # lsh-core v4.0.6
           path: .contracts/lsh-core
           persist-credentials: false
 
@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: labodj/lsh-bridge
-          ref: 4e8aaa3ae9c392a1b386fd60b1997ee1291c0604 # lsh-bridge v1.9.7
+          ref: 917a7e77b8b5fbe12d013bd33ddc4e9b62431802 # lsh-bridge v1.9.9
           path: .contracts/lsh-bridge
           persist-credentials: false
 
@@ -73,7 +73,7 @@ jobs:
 
       - name: Process a message on Node 18
         working-directory: ${{ runner.temp }}/tested-package
-        run: |
+        run: &test-consumer |
           consumer=$(mktemp -d)
           npm install --prefix "$consumer" --ignore-scripts --no-audit --no-fund ./*.tgz
           cd "$consumer"
@@ -87,11 +87,7 @@ jobs:
 
       - name: Process a message on Node 20
         working-directory: ${{ runner.temp }}/tested-package
-        run: |
-          consumer=$(mktemp -d)
-          npm install --prefix "$consumer" --ignore-scripts --no-audit --no-fund ./*.tgz
-          cd "$consumer"
-          node < "$GITHUB_WORKSPACE/.github/scripts/test-consumer.cjs"
+        run: *test-consumer
 
       - name: Save tested release package
         if: startsWith(github.ref, 'refs/tags/v')
