@@ -43,7 +43,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: labodj/lsh-core
-          ref: 77b1da06dc67f895ee62f90e0a36f66b5ef46d13 # lsh-core v4.0.6
+          ref: 1038e4aed9a372dcc6a6e5309dc170ee5faa9d50 # lsh-core v4.0.7
           path: .contracts/lsh-core
           persist-credentials: false
 
@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: labodj/lsh-bridge
-          ref: 917a7e77b8b5fbe12d013bd33ddc4e9b62431802 # lsh-bridge v1.9.9
+          ref: b554037b70a3e98638201c00c8c5c1372aa6ddc3 # lsh-bridge v1.9.10
           path: .contracts/lsh-bridge
           persist-credentials: false
 
