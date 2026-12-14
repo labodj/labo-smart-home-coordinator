@@ -51,7 +51,7 @@ jobs:
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           repository: labodj/lsh-bridge
-          ref: b554037b70a3e98638201c00c8c5c1372aa6ddc3 # lsh-bridge v1.9.10
+          ref: 49b071894811d6cfa5ce6a690037f6548377d228 # lsh-bridge v1.9.10
           path: .contracts/lsh-bridge
           persist-credentials: false
 
