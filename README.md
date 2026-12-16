@@ -1,17 +1,39 @@
-# Labo Smart Home Coordinator
+<h1 align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator-dark.webp">
+    <img width="96" height="96" alt="" src="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator.webp">
+  </picture><br>
+  Labo Smart Home Coordinator
+</h1>
 
-<picture>
-  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator-dark.webp">
-  <img align="right" width="84" height="84" alt="" src="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator.webp">
-</picture>
+<p align="center">
+  <a href="https://homieiot.github.io/">
+    <img width="147" height="45" alt="Works with MQTT Homie" src="https://homieiot.github.io/img/works-with-homie.svg">
+  </a>
+</p>
 
-The Coordinator links several [Labo Smart Home](https://github.com/labodj/labo-smart-home)
-controllers. A tap can switch the hall light locally, while a long press on the
-same button turns on a kitchen light connected to another controller.
+<p align="center">
+  <a href="https://www.npmjs.com/package/labo-smart-home-coordinator">
+    <img alt="npm" src="https://img.shields.io/npm/v/labo-smart-home-coordinator.svg">
+  </a>
+  <a href="https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml">
+    <img alt="CI" src="https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml/badge.svg?branch=main">
+  </a>
+  <a href="https://github.com/labodj/labo-smart-home-coordinator/releases/latest">
+    <img alt="Latest Release" src="https://img.shields.io/github/v/release/labodj/labo-smart-home-coordinator?display_name=tag&amp;sort=semver">
+  </a>
+</p>
 
-Run it as a service, [use it in a Node.js app](#use-it-as-a-library) or run it
-[inside Node-RED](https://github.com/labodj/node-red-contrib-lsh-logic).
-Use one coordinator per group of devices. Local buttons work without it.
+**Tap the hall switch for the hall light. Hold it for the kitchen light.**
+The Coordinator lets a button on one [Labo Smart Home](https://github.com/labodj/labo-smart-home)
+controller operate lights on another. Local controls work even when the network is down.
+
+Run the Coordinator as a service, embed it in a Node.js app or use
+[LSH Logic for Node-RED](https://github.com/labodj/node-red-contrib-lsh-logic).
+Choose one of these for each group of controllers.
+
+**[Try the demo](#try-it-without-hardware)** ·
+[Connect two rooms](#connect-two-rooms) · [Use the library](#use-it-as-a-library)
 
 ## Try it without hardware
 
@@ -221,10 +243,6 @@ process to reload devices and actions without reconnecting MQTT.
 Restart to pick up changed stack options such as timing or topic paths.
 
 ## Documentation
-
-[![npm](https://img.shields.io/npm/v/labo-smart-home-coordinator.svg)](https://www.npmjs.com/package/labo-smart-home-coordinator)
-[![CI](https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml)
-[![Latest Release](https://img.shields.io/github/v/release/labodj/labo-smart-home-coordinator?display_name=tag&sort=semver)](https://github.com/labodj/labo-smart-home-coordinator/releases/latest)
 
 The full documentation map lives in
 [DOCS.md](https://github.com/labodj/labo-smart-home-coordinator/blob/main/DOCS.md).

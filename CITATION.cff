@@ -1,16 +1,22 @@
 cff-version: 1.2.0
-message: "If you use or reference labo-smart-home-coordinator, please cite it using this metadata."
-title: "labo-smart-home-coordinator"
+message: "If you use Labo Smart Home Coordinator in your work, please cite this release."
+title: "Labo Smart Home Coordinator"
+type: software
 version: "2.0.0"
+date-released: "2026-12-16"
 authors:
   - family-names: "Labardi"
     given-names: "Jacopo"
 repository-code: "https://github.com/labodj/labo-smart-home-coordinator"
-url: "https://github.com/labodj/labo-smart-home-coordinator"
 license: "Apache-2.0"
-abstract: "Standalone MQTT coordinator for devices implementing the public LSH protocol contract."
+repository-artifact: "https://www.npmjs.com/package/labo-smart-home-coordinator"
+abstract: >-
+  Node.js library and command-line service for actions across multiple Labo Smart Home
+  controllers. It coordinates button events and relay commands over MQTT, tracks
+  device availability and supports an in-memory demonstration.
 keywords:
-  - lsh
-  - mqtt
-  - home-automation
-  - smart-home
+  - distributed home automation
+  - MQTT
+  - Homie 5
+  - Node.js
+  - TypeScript
