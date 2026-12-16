@@ -1,54 +1,54 @@
-# Labo Smart Home · Coordinator
+# Labo Smart Home Coordinator
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator-dark.webp">
-  <img align="right" width="100" height="100" alt="" src="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator.webp">
+  <img align="right" width="84" height="84" alt="" src="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator.webp">
 </picture>
 
-[![npm](https://img.shields.io/npm/v/labo-smart-home-coordinator.svg)](https://www.npmjs.com/package/labo-smart-home-coordinator)
-[![CI](https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml)
-[![Latest Release](https://img.shields.io/github/v/release/labodj/labo-smart-home-coordinator?display_name=tag&sort=semver)](https://github.com/labodj/labo-smart-home-coordinator/releases/latest)
+The Coordinator links several [Labo Smart Home](https://github.com/labodj/labo-smart-home)
+controllers. A tap can switch the hall light locally, while a long press on the
+same button turns on a kitchen light connected to another controller.
 
-**[Start with Labo Smart Home](https://github.com/labodj/labo-smart-home#quick-start)** · [Command reference](https://github.com/labodj/labo-smart-home/blob/main/COMMANDS.md)
+Run it as a service, [use it in a Node.js app](#use-it-as-a-library) or run it
+[inside Node-RED](https://github.com/labodj/node-red-contrib-lsh-logic).
+Use one coordinator per group of devices. Local buttons work without it.
 
-Use the standalone coordinator to let a long press in one room switch a light in another. Skip it for local buttons or if Node-RED already runs LSH logic for these devices.
+## Try it without hardware
 
-**Try it offline.** Simulate a long press in the hall and see the kitchen light command. This requires Node.js and the package. It runs in memory with no broker, hardware or configuration files.
+Install [Node.js LTS](https://nodejs.org/en/download) with npm, then open a
+terminal and run the demo. The first run downloads the package.
 
 ```bash
 npx labo-smart-home-coordinator --demo
 ```
 
-**Try a distributed action.** Configure [two rooms and a long press](https://github.com/labodj/labo-smart-home/blob/main/examples/README.md#control-another-room). With Node.js installed, validate the generated file from the installation folder.
+Look for `Kitchen light command ON`. The demo simulates two controllers and a long
+press in the hall. It runs in memory without a broker or configuration files.
+
+## Connect two rooms
+
+For a real installation, each controller needs a network connection, typically
+an [ESP32 Bridge](https://github.com/labodj/lsh-bridge). The bridges and the
+Coordinator exchange messages through an MQTT broker, a service that delivers
+button presses and commands between them.
+
+If you used the setup wizard, follow the
+[two-room example](https://github.com/labodj/labo-smart-home/blob/main/examples/README.md#control-another-room)
+and check the generated configuration from your project folder.
 
 ```bash
 npx labo-smart-home-coordinator --stack generated/lsh-stack-config.json --validate-config
 ```
 
-To enable actions on a test broker running on this computer, start the service.
+For a test broker running on your computer, start the service with
 
 ```bash
 npx labo-smart-home-coordinator --broker mqtt://localhost:1883 --stack generated/lsh-stack-config.json
 ```
 
-Check that both controllers appear, then hold the hall button and watch the other room's light. For authentication and service options see [Run it from the CLI](#run-it-from-the-cli).
-
-## Why This Exists
-
-LSH devices already publish their configuration, state, Homie lifecycle, and
-click events over MQTT. This package adds the focused runtime that coordinates
-across devices and rejects actions when the required state is not reliable.
-
-It keeps that responsibility focused:
-
-- the config names the LSH devices and the click actions you want;
-- the coordinator checks whether target state is fresh enough to act;
-- LSH commands, alerts, and external actor intents stay separate;
-- Home Assistant entities, dashboards, and integration-specific commands remain
-  outside the core runtime.
-
-You can run it as a CLI process, embed it in a Node.js service, or use it
-through the Node-RED wrapper package.
+Check that both controllers appear, then hold the hall button and watch the
+other room's light. For your own configuration or an authenticated broker,
+see [Run it from the CLI](#run-it-from-the-cli).
 
 ## Install
 
@@ -190,11 +190,16 @@ two devices, add their names and the action to the same file:
 }
 ```
 
-That means: when device `ingresso` reports a long click on button `1`, toggle
-all actuators on device `cucina` and also emit an intent for
-`zigbee_table_lamp`.
+Here a long press on button `1` of `ingresso` toggles all outputs on
+`cucina` and sends a request for `zigbee_table_lamp` to your integration.
 
 ## Runtime Behavior
+
+The controller requests an action, the Coordinator acknowledges it and the
+controller confirms. The Coordinator acts as soon as the confirmation arrives
+and ignores duplicates. `clickTimeout` sets the maximum time from request to
+confirmation, in seconds. The default is 2. A longer window accepts later
+confirmations without delaying a normal press.
 
 The coordinator is conservative by design. It reuses retained `conf` and
 `state` snapshots, but it does not treat retained lifecycle traffic as proof
@@ -216,6 +221,10 @@ process to reload devices and actions without reconnecting MQTT.
 Restart to pick up changed stack options such as timing or topic paths.
 
 ## Documentation
+
+[![npm](https://img.shields.io/npm/v/labo-smart-home-coordinator.svg)](https://www.npmjs.com/package/labo-smart-home-coordinator)
+[![CI](https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml)
+[![Latest Release](https://img.shields.io/github/v/release/labodj/labo-smart-home-coordinator?display_name=tag&sort=semver)](https://github.com/labodj/labo-smart-home-coordinator/releases/latest)
 
 The full documentation map lives in
 [DOCS.md](https://github.com/labodj/labo-smart-home-coordinator/blob/main/DOCS.md).
