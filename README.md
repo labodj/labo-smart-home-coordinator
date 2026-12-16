@@ -1,27 +1,21 @@
-<h1 align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator-dark.webp">
-    <img width="96" height="96" alt="" src="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator.webp">
-  </picture><br>
-  Labo Smart Home Coordinator
-</h1>
+<h1 align="center"><picture><source media="(prefers-color-scheme: dark)"
+  srcset="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator-dark.webp"
+><img width="96" height="96" alt=""
+  src="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator.webp"
+></picture><br>Labo Smart Home Coordinator</h1>
 
 <p align="center">
-  <a href="https://homieiot.github.io/">
-    <img width="147" height="45" alt="Works with MQTT Homie" src="https://homieiot.github.io/img/works-with-homie.svg">
-  </a>
+  <a href="https://homieiot.github.io/"><img
+    width="147" height="45" alt="Works with MQTT Homie" src="https://homieiot.github.io/img/works-with-homie.svg"></a>
 </p>
 
 <p align="center">
-  <a href="https://www.npmjs.com/package/labo-smart-home-coordinator">
-    <img alt="npm" src="https://img.shields.io/npm/v/labo-smart-home-coordinator.svg">
-  </a>
-  <a href="https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml">
-    <img alt="CI" src="https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml/badge.svg?branch=main">
-  </a>
-  <a href="https://github.com/labodj/labo-smart-home-coordinator/releases/latest">
-    <img alt="Latest Release" src="https://img.shields.io/github/v/release/labodj/labo-smart-home-coordinator?display_name=tag&amp;sort=semver">
-  </a>
+  <a href="https://www.npmjs.com/package/labo-smart-home-coordinator"><img
+    alt="npm" src="https://img.shields.io/npm/v/labo-smart-home-coordinator.svg"></a>
+  <a href="https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml"><img
+    alt="CI" src="https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml/badge.svg?branch=main"></a>
+  <a href="https://github.com/labodj/labo-smart-home-coordinator/releases/latest"><img
+    alt="Latest Release" src="https://img.shields.io/github/v/release/labodj/labo-smart-home-coordinator?display_name=tag&amp;sort=semver"></a>
 </p>
 
 **Tap the hall switch for the hall light. Hold it for the kitchen light.**
