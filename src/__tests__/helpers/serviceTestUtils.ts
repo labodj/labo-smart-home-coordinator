@@ -1,5 +1,4 @@
 import type { ErrorObject, ValidateFunction } from "ajv";
-import type { NodeMessage } from "../../types";
 import { LshLogicService } from "../../LshLogicService";
 import { createAppValidators } from "../../schemas";
 import { LSH_WIRE_PROTOCOL_MAJOR, LshProtocol, Output } from "../../types";
@@ -8,26 +7,29 @@ import type {
   AnyBridgeTopicPayload,
   AnyEventsTopicPayload,
   DeviceDetailsPayload,
+  DeviceActuatorsStatePayload,
+  MqttMessage,
   OtherActorsCommandPayload,
   ServiceResult,
   SystemConfig,
 } from "../../types";
 
-export type ValidatorMock = jest.Mock & ValidateFunction;
+export type ValidatorMock<T = unknown> = ValidateFunction<T> & jest.Mock;
 
 const validateSystemConfig = createAppValidators().validateSystemConfig;
 
-export const createMockValidator = (): ValidatorMock => {
-  const mockFn = jest.fn().mockReturnValue(true) as ValidatorMock;
+export const createMockValidator = <T>(): ValidatorMock<T> => {
+  const mockFn = jest.fn().mockReturnValue(true) as ValidatorMock<T>;
   mockFn.errors = null;
   return mockFn;
 };
 
 export const createMockValidators = () => ({
-  validateDeviceDetails: createMockValidator(),
-  validateActuatorStates: createMockValidator(),
-  validateAnyEventsTopic: createMockValidator(),
-  validateAnyBridgeTopic: createMockValidator(),
+  validateSystemConfig,
+  validateDeviceDetails: createMockValidator<DeviceDetailsPayload>(),
+  validateActuatorStates: createMockValidator<DeviceActuatorsStatePayload>(),
+  validateAnyEventsTopic: createMockValidator<AnyEventsTopicPayload>(),
+  validateAnyBridgeTopic: createMockValidator<AnyBridgeTopicPayload>(),
 });
 
 type ServiceConfig = {
@@ -79,13 +81,6 @@ export function createServiceHarness(options: ServiceHarnessOptions = {}) {
   const loadConfig = (
     systemConfig: SystemConfig = options.systemConfig ?? defaultSystemConfig,
   ): SystemConfig => {
-    if (!validateSystemConfig(systemConfig)) {
-      const errorText =
-        validateSystemConfig.errors?.map((error) => error.message).join(", ") ||
-        "unknown validation error";
-      throw new Error(`Test harness received an invalid SystemConfig: ${errorText}`);
-    }
-
     service.updateSystemConfig(systemConfig);
     return systemConfig;
   };
@@ -188,25 +183,25 @@ export function createAjvError(message: string): ErrorObject {
 export function getOutputMessages(
   result: Pick<ServiceResult, "messages">,
   output: Output,
-): NodeMessage[] {
+): MqttMessage[] {
   const message = result.messages[output];
   if (!message) {
     throw new Error(`Expected output ${output} to contain at least one message.`);
   }
-  return (Array.isArray(message) ? message : [message]) as NodeMessage[];
+  return (Array.isArray(message) ? message : [message]) as MqttMessage[];
 }
 
 export function getSingleOutputMessage<TPayload = unknown>(
   result: Pick<ServiceResult, "messages">,
   output: Output,
-): NodeMessage & { payload: TPayload } {
+): MqttMessage & { payload: TPayload } {
   const messages = getOutputMessages(result, output);
   if (messages.length !== 1) {
     throw new Error(
       `Expected output ${output} to contain exactly one message, got ${messages.length}.`,
     );
   }
-  return messages[0] as NodeMessage & { payload: TPayload };
+  return messages[0] as MqttMessage & { payload: TPayload };
 }
 
 export function getAlertPayload(result: Pick<ServiceResult, "messages">): AlertPayload {

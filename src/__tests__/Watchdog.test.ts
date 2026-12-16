@@ -41,41 +41,16 @@ describe("Watchdog", () => {
     expect(result.status).toBe("ok");
   });
 
-  it('should return "needs_ping" for a device silent beyond the threshold', () => {
-    const device = {
-      ...mockDevice,
-      lastSeenTime: NOW - (INTERROGATE_SEC + 1) * 1000,
-    };
-    const result = watchdog.checkDeviceHealth(device, NOW);
-    expect(result.status).toBe("needs_ping");
-  });
-
-  it('should return "ok" if a ping was sent but has not timed out yet', () => {
-    const device = {
-      ...mockDevice,
-      lastSeenTime: NOW - (INTERROGATE_SEC + 1) * 1000,
-    };
-
-    watchdog.checkDeviceHealth(device, NOW);
-    watchdog.onPingDispatched(device.name, NOW);
-
-    const future = NOW + 1000;
-    const result = watchdog.checkDeviceHealth(device, future);
-    expect(result.status).toBe("ok");
-  });
-
-  it("should not time out a ping before the adapter reports the actual dispatch time", () => {
-    const device = {
-      ...mockDevice,
-      lastSeenTime: NOW - (INTERROGATE_SEC + 1) * 1000,
-    };
-
-    const firstResult = watchdog.checkDeviceHealth(device, NOW);
-    expect(firstResult.status).toBe("needs_ping");
-
-    const future = NOW + (TIMEOUT_SEC + 1) * 1000;
-    const result = watchdog.checkDeviceHealth(device, future);
-    expect(result.status).toBe("ok");
+  it("starts the timeout at dispatch, even if a ping waited longer than the timeout in the queue", () => {
+    const device = { ...mockDevice, lastSeenTime: NOW - (INTERROGATE_SEC + 1) * 1000 };
+    const delayed = NOW + (TIMEOUT_SEC + 1) * 1000;
+    expect(watchdog.checkDeviceHealth(device, NOW).status).toBe("needs_ping");
+    expect(watchdog.checkDeviceHealth(device, delayed).status).toBe("ok");
+    watchdog.onPingDispatched(device.name, delayed);
+    expect(watchdog.checkDeviceHealth(device, delayed + 1000).status).toBe("ok");
+    expect(watchdog.checkDeviceHealth(device, delayed + (TIMEOUT_SEC + 1) * 1000).status).toBe(
+      "stale",
+    );
   });
 
   it('should keep a stale device marked as "stale" while waiting for the retry ping response', () => {
@@ -89,20 +64,6 @@ describe("Watchdog", () => {
     watchdog.onPingDispatched(device.name, NOW);
 
     const future = NOW + 1000;
-    const result = watchdog.checkDeviceHealth(device, future);
-    expect(result.status).toBe("stale");
-  });
-
-  it('should return "stale" if a ping has timed out', () => {
-    const device = {
-      ...mockDevice,
-      lastSeenTime: NOW - (INTERROGATE_SEC + 1) * 1000,
-    };
-
-    watchdog.checkDeviceHealth(device, NOW);
-    watchdog.onPingDispatched(device.name, NOW);
-
-    const future = NOW + (TIMEOUT_SEC + 1) * 1000;
     const result = watchdog.checkDeviceHealth(device, future);
     expect(result.status).toBe("stale");
   });
@@ -199,12 +160,6 @@ describe("Watchdog", () => {
     watchdog.onBridgeProbeDispatched(NOW + 100);
     expect(watchdog.shouldProbeBridge(NOW + 1_000)).toBe(false);
     expect(watchdog.shouldProbeBridge(NOW + (TIMEOUT_SEC + 1) * 1000)).toBe(true);
-  });
-
-  it("treats bridge probe cooldown as global because the emitted probe is broadcast", () => {
-    expect(watchdog.shouldProbeBridge(NOW)).toBe(true);
-    watchdog.onBridgeProbeQueued();
-    expect(watchdog.shouldProbeBridge(NOW + 1_000)).toBe(false);
   });
 
   it("cancels a queued bridge probe when pending low-priority work is invalidated", () => {

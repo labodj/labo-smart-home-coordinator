@@ -25,6 +25,12 @@ type NumericConfigKey =
 
 type SubscriptionQosKey = keyof CoordinatorSubscriptionQosPolicy;
 
+// Allow retained snapshots to arrive before asking for a BOOT replay.
+export const STARTUP_BOOT_DELAY_MS = 500;
+// Node.js replaces an out-of-range timer delay with 1 ms.
+const MAX_TIMER_MS = 2_147_483_647;
+
+export const MQTT_TOPIC_MAX_BYTES = 65_535;
 const MQTT_WILDCARD_PATTERN = /[+#]/;
 
 /**
@@ -60,6 +66,7 @@ export const DEFAULT_COORDINATOR_OPTIONS: CoordinatorOptions = {
  * Trims and validates a required string option.
  */
 const normalizeRequiredString = (value: string, fieldName: string): string => {
+  if (typeof value !== "string") throw new Error(`${fieldName} must be a string.`);
   const normalized = value.trim();
   if (normalized.length === 0) {
     throw new Error(`${fieldName} cannot be empty.`);
@@ -74,13 +81,19 @@ const normalizeRequiredString = (value: string, fieldName: string): string => {
  * in these base settings would make generated subscriptions and reverse parsing
  * ambiguous, so wildcards are rejected at the configuration boundary.
  */
-const validateConcreteTopic = (
+export const validateConcreteTopic = (
   value: string,
   fieldName: string,
   { requireTrailingSlash }: { requireTrailingSlash: boolean },
 ): string => {
   const normalized = normalizeRequiredString(value, fieldName);
 
+  if ([...normalized].some((char) => char < " ")) {
+    throw new Error(`${fieldName} must not contain control characters.`);
+  }
+  if (Buffer.byteLength(normalized, "utf8") > MQTT_TOPIC_MAX_BYTES) {
+    throw new Error(`${fieldName} exceeds the MQTT UTF-8 byte limit.`);
+  }
   if (MQTT_WILDCARD_PATTERN.test(normalized)) {
     throw new Error(`${fieldName} must not contain MQTT wildcards ('+' or '#').`);
   }
@@ -115,12 +128,60 @@ const validateTopicBase = (value: string, fieldName: string): string => {
   return validateConcreteTopic(value, fieldName, { requireTrailingSlash: true });
 };
 
+export const HOMIE_ID = /^[a-z0-9-]+$/;
+
+type CoordinatorPaths = Pick<CoordinatorOptions, "homieBasePath" | "lshBasePath" | "serviceTopic">;
+
+/** Direct subscription builders and the running service must use the same paths. */
+export function normalizeTopicPaths(options: Partial<CoordinatorPaths>): CoordinatorPaths {
+  const {
+    homieBasePath = DEFAULT_COORDINATOR_OPTIONS.homieBasePath,
+    lshBasePath = DEFAULT_COORDINATOR_OPTIONS.lshBasePath,
+    serviceTopic = DEFAULT_COORDINATOR_OPTIONS.serviceTopic,
+  } = options;
+  const homie = validateTopicBase(homieBasePath, "Homie Base Path");
+  if (!/^[a-z0-9-]+\/5\/$/.test(homie)) {
+    throw new Error("Homie Base Path must have a single Homie 5 domain, for example homie/5/.");
+  }
+  return {
+    homieBasePath: homie,
+    lshBasePath: validateTopicBase(lshBasePath, "LSH Base Path"),
+    serviceTopic: validateConcreteTopic(serviceTopic, "Service Topic", {
+      requireTrailingSlash: false,
+    }),
+  };
+}
+
+/** Optional publications belong to the standalone MQTT adapter. */
+export function normalizeOutputTopics(options: {
+  otherActorsTopic?: string;
+  alertsTopic?: string;
+}) {
+  const topics: typeof options = {};
+  for (const field of ["otherActorsTopic", "alertsTopic"] as const) {
+    if (options[field] !== undefined) {
+      topics[field] = validateConcreteTopic(options[field], field, { requireTrailingSlash: false });
+    }
+  }
+  return topics;
+}
+
 /**
  * Normalizes a numeric option and rejects non-positive values.
  */
-const normalizePositiveNumber = (value: number, fieldName: string): number => {
-  const normalized = Number(value);
-  if (!Number.isFinite(normalized) || normalized <= 0) {
+export const normalizePositiveNumber = (value: unknown, fieldName: string): number => {
+  // Node-RED saves seconds as text. Never coerce true or [1] to a valid timeout.
+  let normalized = typeof value === "number" ? value : NaN;
+  if (typeof value === "string") {
+    const raw = value.trim();
+    const duration = /^(\d+(?:\.\d+)?)(ms|s|m|h)$/.exec(raw);
+    normalized = Number(duration?.[1] ?? raw);
+    const unit = duration?.[2];
+    if (unit === "ms") normalized /= 1000;
+    if (unit === "m") normalized *= 60;
+    if (unit === "h") normalized *= 3600;
+  }
+  if (!Number.isFinite(normalized * 1000) || normalized <= 0) {
     throw new Error(`${fieldName} must be a positive number.`);
   }
   return normalized;
@@ -162,31 +223,18 @@ export const normalizeCoordinatorSubscriptionQos = (
     homieState: "Homie State Subscription QoS",
   };
 
-  for (const key of Object.keys(policy)) {
-    if (!(key in labels)) {
+  if (!policy || typeof policy !== "object" || Array.isArray(policy)) {
+    throw new Error("Subscription QoS must be an object.");
+  }
+  const qos = { ...DEFAULT_COORDINATOR_SUBSCRIPTION_QOS };
+  for (const key of Object.keys(policy) as SubscriptionQosKey[]) {
+    if (!Object.hasOwn(labels, key)) {
       throw new Error(`Unknown subscription QoS policy key '${key}'.`);
     }
+    const value = policy[key];
+    if (value !== undefined) qos[key] = normalizeMqttQos(value, labels[key]);
   }
-
-  return {
-    conf: normalizeMqttQos(policy.conf ?? DEFAULT_COORDINATOR_SUBSCRIPTION_QOS.conf, labels.conf),
-    state: normalizeMqttQos(
-      policy.state ?? DEFAULT_COORDINATOR_SUBSCRIPTION_QOS.state,
-      labels.state,
-    ),
-    events: normalizeMqttQos(
-      policy.events ?? DEFAULT_COORDINATOR_SUBSCRIPTION_QOS.events,
-      labels.events,
-    ),
-    bridge: normalizeMqttQos(
-      policy.bridge ?? DEFAULT_COORDINATOR_SUBSCRIPTION_QOS.bridge,
-      labels.bridge,
-    ),
-    homieState: normalizeMqttQos(
-      policy.homieState ?? DEFAULT_COORDINATOR_SUBSCRIPTION_QOS.homieState,
-      labels.homieState,
-    ),
-  };
+  return qos;
 };
 
 /**
@@ -199,35 +247,19 @@ export const normalizeCoordinatorSubscriptionQos = (
 export const normalizeCoordinatorOptions = (
   options: CoordinatorOptionsInput = {},
 ): CoordinatorOptions => {
-  const { subscriptionQos } = options;
-  const merged: CoordinatorOptions = {
-    homieBasePath: options.homieBasePath ?? DEFAULT_COORDINATOR_OPTIONS.homieBasePath,
-    lshBasePath: options.lshBasePath ?? DEFAULT_COORDINATOR_OPTIONS.lshBasePath,
-    serviceTopic: options.serviceTopic ?? DEFAULT_COORDINATOR_OPTIONS.serviceTopic,
-    protocol: options.protocol ?? DEFAULT_COORDINATOR_OPTIONS.protocol,
-    subscriptionQos: normalizeCoordinatorSubscriptionQos(subscriptionQos),
-    otherDevicesPrefix:
-      options.otherDevicesPrefix ?? DEFAULT_COORDINATOR_OPTIONS.otherDevicesPrefix,
-    clickTimeout: options.clickTimeout ?? DEFAULT_COORDINATOR_OPTIONS.clickTimeout,
-    clickCleanupInterval:
-      options.clickCleanupInterval ?? DEFAULT_COORDINATOR_OPTIONS.clickCleanupInterval,
-    watchdogInterval: options.watchdogInterval ?? DEFAULT_COORDINATOR_OPTIONS.watchdogInterval,
-    interrogateThreshold:
-      options.interrogateThreshold ?? DEFAULT_COORDINATOR_OPTIONS.interrogateThreshold,
-    pingTimeout: options.pingTimeout ?? DEFAULT_COORDINATOR_OPTIONS.pingTimeout,
-    initialStateTimeout:
-      options.initialStateTimeout ?? DEFAULT_COORDINATOR_OPTIONS.initialStateTimeout,
-  };
+  // Copy only runtime fields. CLI options can also contain connection credentials.
+  const {
+    protocol = DEFAULT_COORDINATOR_OPTIONS.protocol,
+    otherDevicesPrefix = DEFAULT_COORDINATOR_OPTIONS.otherDevicesPrefix,
+    subscriptionQos,
+  } = options;
 
   const normalizedConfig: CoordinatorOptions = {
-    ...merged,
-    homieBasePath: validateTopicBase(merged.homieBasePath, "Homie Base Path"),
-    lshBasePath: validateTopicBase(merged.lshBasePath, "LSH Base Path"),
-    serviceTopic: validateConcreteTopic(merged.serviceTopic, "Service Topic", {
-      requireTrailingSlash: false,
-    }),
-    protocol: normalizeProtocol(merged.protocol),
-    otherDevicesPrefix: normalizeRequiredString(merged.otherDevicesPrefix, "External State Prefix"),
+    ...DEFAULT_COORDINATOR_OPTIONS,
+    ...normalizeTopicPaths(options),
+    subscriptionQos: normalizeCoordinatorSubscriptionQos(subscriptionQos),
+    protocol: normalizeProtocol(protocol),
+    otherDevicesPrefix: normalizeRequiredString(otherDevicesPrefix, "External State Prefix"),
   };
 
   const numericFields: Record<NumericConfigKey, string> = {
@@ -240,8 +272,27 @@ export const normalizeCoordinatorOptions = (
   };
 
   for (const [key, label] of Object.entries(numericFields) as Array<[NumericConfigKey, string]>) {
-    normalizedConfig[key] = normalizePositiveNumber(normalizedConfig[key], label);
+    const value = options[key];
+    if (value !== undefined) normalizedConfig[key] = normalizePositiveNumber(value, label);
   }
 
+  for (const key of [
+    "watchdogInterval",
+    "clickCleanupInterval",
+    "initialStateTimeout",
+    "pingTimeout",
+  ] as const) {
+    const ms = normalizedConfig[key] * 1000;
+    if (ms < 1 || ms > MAX_TIMER_MS) {
+      throw new Error(`${numericFields[key]} must fit a Node.js timer (1 to ${MAX_TIMER_MS} ms).`);
+    }
+  }
+  const startupMs =
+    STARTUP_BOOT_DELAY_MS +
+    normalizedConfig.initialStateTimeout * 1000 +
+    normalizedConfig.pingTimeout * 1000;
+  if (startupMs > MAX_TIMER_MS) {
+    throw new Error("Initial Replay Window and Ping Timeout together exceed the startup timer.");
+  }
   return normalizedConfig;
 };

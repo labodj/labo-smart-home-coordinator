@@ -1,40 +1,13 @@
 #!/usr/bin/env node
-import { execFile } from "node:child_process";
 import { access, copyFile, mkdir, mkdtemp, rm, writeFile } from "node:fs/promises";
 import { tmpdir } from "node:os";
-import { basename, dirname, join, resolve } from "node:path";
-import { fileURLToPath } from "node:url";
-import { promisify } from "node:util";
-
-const execFileAsync = promisify(execFile);
-const root = resolve(dirname(fileURLToPath(import.meta.url)), "..");
-const npmBin = process.platform === "win32" ? "npm.cmd" : "npm";
-
-const run = async (command, args, options = {}) => {
-  try {
-    return await execFileAsync(command, args, {
-      cwd: root,
-      maxBuffer: 1024 * 1024 * 16,
-      ...options,
-    });
-  } catch (error) {
-    const stderr = error.stderr ? `\n${error.stderr}` : "";
-    const stdout = error.stdout ? `\n${error.stdout}` : "";
-    throw new Error(`${command} ${args.join(" ")} failed.${stdout}${stderr}`, { cause: error });
-  }
-};
+import { basename, join } from "node:path";
+import { install, pack, repoRoot as root, run } from "./package-tools.mjs";
 
 const ensureBuildExists = async () => {
   await access(join(root, "dist", "index.js"));
   await access(join(root, "dist", "cli.js"));
   await access(join(root, "dist", "mqtt.js"));
-};
-
-const pack = async (destination) => {
-  const { stdout } = await run(npmBin, ["pack", "--json", "--pack-destination", destination]);
-  const packResult = JSON.parse(stdout);
-  const [entry] = Array.isArray(packResult) ? packResult : Object.values(packResult);
-  return join(destination, entry.filename);
 };
 
 const main = async () => {
@@ -46,7 +19,7 @@ const main = async () => {
     await mkdir(packagesDir);
     await mkdir(consumerDir);
 
-    const tarball = await pack(packagesDir);
+    const tarball = await pack(root, packagesDir);
     const manifest = await run(
       process.execPath,
       ["scripts/verify-package-contents.mjs", "--with-doc-links"],
@@ -57,9 +30,7 @@ const main = async () => {
     process.stdout.write(manifest.stdout);
 
     await writeFile(join(consumerDir, "package.json"), JSON.stringify({ private: true }, null, 2));
-    await run(npmBin, ["install", "--ignore-scripts", "--no-audit", "--no-fund", tarball], {
-      cwd: consumerDir,
-    });
+    await install(consumerDir, tarball);
 
     await access(
       join(consumerDir, "node_modules", "labo-smart-home-coordinator", "dist", "cli.js"),
@@ -87,6 +58,20 @@ const main = async () => {
       ],
       { cwd: consumerDir },
     );
+
+    const demo = await run(
+      process.execPath,
+      [
+        join(consumerDir, "node_modules", "labo-smart-home-coordinator", "dist", "cli.js"),
+        "--demo",
+      ],
+      {
+        cwd: consumerDir,
+        timeout: 10000,
+        env: { ...process.env, LSH_COORDINATOR_MQTT_URL: "offline" },
+      },
+    );
+    if (!demo.stdout.includes("LSH/kitchen/IN")) throw new Error("Missing offline command");
 
     if (process.env.LSH_PACKAGE_OUTPUT) {
       await mkdir(process.env.LSH_PACKAGE_OUTPUT, { recursive: true });

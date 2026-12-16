@@ -12,9 +12,7 @@ import type {
   BridgeDiagnosticPayload,
   ClickType,
   HomieLifecycleState,
-  MqttSubscribeMsg,
-  MqttUnsubscribeMsg,
-  NodeMessage,
+  MqttMessage,
   ServiceResult,
 } from "./types";
 
@@ -23,7 +21,6 @@ import type {
  * firmware. Index 0 matches bit 0, index 7 matches bit 7.
  */
 export const BIT_MASK_8 = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80] as const;
-const MQTT_TOPIC_SEGMENT_PATTERN = /^[A-Za-z0-9_-]+$/;
 
 /**
  * Parsed representation of a device-scoped MQTT topic.
@@ -33,14 +30,6 @@ export type DeviceScopedTopic = {
   deviceName: string;
   suffix: string;
 };
-
-/**
- * Returns whether a string is safe to use as a single MQTT topic segment in
- * the runtime-managed device namespace.
- */
-export function isValidMqttTopicSegment(value: string): boolean {
-  return MQTT_TOPIC_SEGMENT_PATTERN.test(value);
-}
 
 /**
  * Builds the stable slot key used for click transaction tracking before the
@@ -121,55 +110,26 @@ export function createEmptyServiceResult(): ServiceResult {
   };
 }
 
-type ConfigurationMessage = MqttSubscribeMsg | MqttUnsubscribeMsg;
-
-/**
- * Normalizes a node output slot to an array so merge logic can stay linear and
- * type-safe without widening the public `OutputMessages` contract.
- */
-function toMessageArray<T>(value: T | T[]): T[] {
-  return Array.isArray(value) ? value : [value];
+function mergeOutputSlot<T>(
+  before: T | T[] | undefined,
+  after: T | T[] | undefined,
+): T | T[] | undefined {
+  if (before === undefined) return after;
+  if (after === undefined) return before;
+  return [
+    ...(Array.isArray(before) ? before : [before]),
+    ...(Array.isArray(after) ? after : [after]),
+  ];
 }
 
-/**
- * Merges a child `ServiceResult` into a parent one without dropping messages,
- * warnings or the stagger hint.
- */
+/** Preserve publication order and propagate nested warnings and scheduling hints. */
 export function mergeServiceResults(target: ServiceResult, source: ServiceResult): void {
-  const mergeOutputSlot = <T>(
-    targetValue: T | T[] | undefined,
-    sourceValue: T | T[] | undefined,
-  ): T | T[] | undefined => {
-    if (sourceValue === undefined) {
-      return targetValue;
-    }
-
-    if (targetValue === undefined) {
-      return sourceValue;
-    }
-
-    return [...toMessageArray(targetValue), ...toMessageArray(sourceValue)];
-  };
-
-  target.messages[Output.Lsh] = mergeOutputSlot<NodeMessage>(
-    target.messages[Output.Lsh],
-    source.messages[Output.Lsh],
-  );
-  target.messages[Output.OtherActors] = mergeOutputSlot<NodeMessage>(
-    target.messages[Output.OtherActors],
-    source.messages[Output.OtherActors],
-  );
-  target.messages[Output.Alerts] = mergeOutputSlot<NodeMessage>(
-    target.messages[Output.Alerts],
-    source.messages[Output.Alerts],
-  );
-  target.messages[Output.Configuration] = mergeOutputSlot<ConfigurationMessage>(
+  for (const slot of [Output.Lsh, Output.OtherActors, Output.Alerts, Output.Debug] as const) {
+    target.messages[slot] = mergeOutputSlot(target.messages[slot], source.messages[slot]);
+  }
+  target.messages[Output.Configuration] = mergeOutputSlot(
     target.messages[Output.Configuration],
     source.messages[Output.Configuration],
-  );
-  target.messages[Output.Debug] = mergeOutputSlot<NodeMessage>(
-    target.messages[Output.Debug],
-    source.messages[Output.Debug],
   );
   target.logs.push(...source.logs);
   target.warnings.push(...source.warnings);
@@ -199,49 +159,19 @@ export function parseDeviceScopedTopic(topic: string, basePath: string): DeviceS
   };
 }
 
-/**
- * Appends one or more LSH messages to the `ServiceResult`, preserving the
- * existing message shape: a single message stays a single object, multiple
- * messages become an array.
- */
-export function appendLshMessages(
-  result: ServiceResult,
-  messages: NodeMessage | NodeMessage[],
-): void {
-  const nextMessages = Array.isArray(messages) ? messages : [messages];
-  const existingMessages = result.messages[Output.Lsh];
+type Commands = MqttMessage | MqttMessage[];
 
-  if (!existingMessages) {
-    result.messages[Output.Lsh] = nextMessages.length === 1 ? nextMessages[0] : nextMessages;
-    return;
-  }
-
-  const mergedMessages = [
-    ...(Array.isArray(existingMessages) ? existingMessages : [existingMessages]),
-    ...nextMessages,
-  ];
-  result.messages[Output.Lsh] = mergedMessages.length === 1 ? mergedMessages[0] : mergedMessages;
+// Adapters expect a single command as an object, even if it arrived in a batch.
+function orderedCommands(first: Commands | undefined, last: Commands | undefined) {
+  const commands = mergeOutputSlot(first, last);
+  return Array.isArray(commands) && commands.length === 1 ? commands[0] : commands;
 }
 
-/**
- * Prepends one or more LSH messages to the `ServiceResult`. This is used for
- * recovery commands that must run before already prepared outbound traffic.
- */
-export function prependLshMessages(
-  result: ServiceResult,
-  messages: NodeMessage | NodeMessage[],
-): void {
-  const nextMessages = Array.isArray(messages) ? messages : [messages];
-  const existingMessages = result.messages[Output.Lsh];
+export function appendLshMessages(result: ServiceResult, messages: Commands): void {
+  result.messages[Output.Lsh] = orderedCommands(result.messages[Output.Lsh], messages);
+}
 
-  if (!existingMessages) {
-    result.messages[Output.Lsh] = nextMessages.length === 1 ? nextMessages[0] : nextMessages;
-    return;
-  }
-
-  const mergedMessages = [
-    ...nextMessages,
-    ...(Array.isArray(existingMessages) ? existingMessages : [existingMessages]),
-  ];
-  result.messages[Output.Lsh] = mergedMessages.length === 1 ? mergedMessages[0] : mergedMessages;
+/** Recovery commands must precede the traffic already queued by the watchdog. */
+export function prependLshMessages(result: ServiceResult, messages: Commands): void {
+  result.messages[Output.Lsh] = orderedCommands(messages, result.messages[Output.Lsh]);
 }

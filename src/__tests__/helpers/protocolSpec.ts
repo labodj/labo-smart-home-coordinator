@@ -7,18 +7,10 @@ type ProtocolSpec = {
   commands: Array<{
     name: string;
     value: number;
-    cppName?: string;
     tsName?: string;
   }>;
   clickTypes: Array<{ tsName: string; value: number }>;
   tsAliases?: Record<string, string>;
-  staticPayloads: Array<{
-    name: string;
-    command: string;
-    cppName?: string;
-    symbolName?: string;
-    targets: Array<"core" | "bridge">;
-  }>;
 };
 
 export const spec = JSON.parse(

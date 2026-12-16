@@ -5,7 +5,12 @@
  * config. This module keeps that derivation deterministic and provides the
  * Node-RED control-message projection used by a wrapper node.
  */
-import { normalizeCoordinatorSubscriptionQos } from "./config";
+import {
+  HOMIE_ID,
+  MQTT_TOPIC_MAX_BYTES,
+  normalizeCoordinatorSubscriptionQos,
+  normalizeTopicPaths,
+} from "./config";
 import type {
   CoordinatorOptions,
   CoordinatorSubscriptionQosPolicy,
@@ -17,10 +22,12 @@ import type {
 export type { MqttQoS } from "./types";
 
 type SubscriptionBuildOptions = Pick<CoordinatorOptions, "homieBasePath" | "lshBasePath"> & {
+  serviceTopic?: string;
   subscriptionQos?: Partial<CoordinatorSubscriptionQosPolicy>;
 };
 
-type SubscriptionChannel = "conf" | "state" | "events" | "bridge" | "homieState";
+const LSH_CHANNELS = ["conf", "state", "events", "bridge"] as const;
+type SubscriptionChannel = (typeof LSH_CHANNELS)[number] | "homieState";
 
 /**
  * Exact subscription map keyed by MQTT topic.
@@ -46,6 +53,59 @@ const SUBSCRIPTION_PURPOSES: Record<SubscriptionChannel, string> = {
   homieState: "Homie lifecycle state",
 };
 
+/** Reject collisions before changing broker subscriptions or discarding a working config. */
+export function validateSubscriptionPaths(
+  options: SubscriptionBuildOptions,
+  config: SystemConfig,
+  outputs: { otherActorsTopic?: string; alertsTopic?: string } = {},
+) {
+  const paths = normalizeTopicPaths(options);
+  const { lshBasePath, homieBasePath, serviceTopic } = paths;
+  const publications = new Set([serviceTopic]);
+  for (const topic of [outputs.otherActorsTopic, outputs.alertsTopic]) {
+    if (topic === undefined) continue;
+    if (publications.has(topic)) throw new Error(`Duplicate MQTT output topic: ${topic}.`);
+    publications.add(topic);
+  }
+  // The longest channel names are /events, /bridge and /$state, seven ASCII bytes each.
+  const baseBytes = Math.max(Buffer.byteLength(lshBasePath), Buffer.byteLength(homieBasePath));
+  const available = MQTT_TOPIC_MAX_BYTES - baseBytes - "/$state".length;
+  for (const { name } of config.devices) {
+    if (typeof name !== "string" || !HOMIE_ID.test(name))
+      throw new Error("Invalid Homie device ID.");
+    if (name.length > available) {
+      throw new Error(
+        "A device subscription exceeds the MQTT UTF-8 byte limit. Shorten the base path or device name.",
+      );
+    }
+    const lsh = lshBasePath + name + "/";
+    if (
+      publications.has(homieBasePath + name + "/$state") ||
+      publications.has(lsh + "IN") ||
+      LSH_CHANNELS.some((channel) => publications.has(lsh + channel))
+    ) {
+      throw new Error(`MQTT output overlaps a device topic for ${name}.`);
+    }
+  }
+  return paths;
+}
+
+// Both the adapter and the CLI must describe the very same topics and QoS values.
+function visitSubscriptions(
+  options: SubscriptionBuildOptions,
+  config: SystemConfig,
+  visit: (topic: string, device: string, channel: SubscriptionChannel, qos: MqttQoS) => void,
+): void {
+  const paths = validateSubscriptionPaths(options, config);
+  const qos = normalizeCoordinatorSubscriptionQos(options.subscriptionQos);
+  for (const { name } of config.devices) {
+    for (const channel of LSH_CHANNELS) {
+      visit(`${paths.lshBasePath}${name}/${channel}`, name, channel, qos[channel]);
+    }
+    visit(`${paths.homieBasePath}${name}/$state`, name, "homieState", qos.homieState);
+  }
+}
+
 /**
  * Builds the exact MQTT subscription set required for the active coordinator
  * config. Standalone MQTT adapters subscribe directly to this map; Node-RED
@@ -56,16 +116,9 @@ export function buildCoordinatorMqttSubscriptions(
   config: SystemConfig,
 ): CoordinatorSubscriptionMap {
   const subscriptions: CoordinatorSubscriptionMap = {};
-  const qos = normalizeCoordinatorSubscriptionQos(options.subscriptionQos);
-
-  for (const { name } of config.devices) {
-    subscriptions[`${options.lshBasePath}${name}/conf`] = { qos: qos.conf };
-    subscriptions[`${options.lshBasePath}${name}/state`] = { qos: qos.state };
-    subscriptions[`${options.lshBasePath}${name}/events`] = { qos: qos.events };
-    subscriptions[`${options.lshBasePath}${name}/bridge`] = { qos: qos.bridge };
-    subscriptions[`${options.homieBasePath}${name}/$state`] = { qos: qos.homieState };
-  }
-
+  visitSubscriptions(options, config, (topic, _device, _channel, qos) => {
+    subscriptions[topic] = { qos };
+  });
   return subscriptions;
 }
 
@@ -76,49 +129,10 @@ export function explainCoordinatorMqttSubscriptions(
   options: SubscriptionBuildOptions,
   config: SystemConfig,
 ): CoordinatorSubscriptionExplanation[] {
-  const qos = normalizeCoordinatorSubscriptionQos(options.subscriptionQos);
   const explanations: CoordinatorSubscriptionExplanation[] = [];
-
-  for (const { name } of config.devices) {
-    explanations.push(
-      {
-        topic: `${options.lshBasePath}${name}/conf`,
-        qos: qos.conf,
-        device: name,
-        channel: "conf",
-        purpose: SUBSCRIPTION_PURPOSES.conf,
-      },
-      {
-        topic: `${options.lshBasePath}${name}/state`,
-        qos: qos.state,
-        device: name,
-        channel: "state",
-        purpose: SUBSCRIPTION_PURPOSES.state,
-      },
-      {
-        topic: `${options.lshBasePath}${name}/events`,
-        qos: qos.events,
-        device: name,
-        channel: "events",
-        purpose: SUBSCRIPTION_PURPOSES.events,
-      },
-      {
-        topic: `${options.lshBasePath}${name}/bridge`,
-        qos: qos.bridge,
-        device: name,
-        channel: "bridge",
-        purpose: SUBSCRIPTION_PURPOSES.bridge,
-      },
-      {
-        topic: `${options.homieBasePath}${name}/$state`,
-        qos: qos.homieState,
-        device: name,
-        channel: "homieState",
-        purpose: SUBSCRIPTION_PURPOSES.homieState,
-      },
-    );
-  }
-
+  visitSubscriptions(options, config, (topic, device, channel, qos) => {
+    explanations.push({ topic, device, channel, qos, purpose: SUBSCRIPTION_PURPOSES[channel] });
+  });
   return explanations.sort((left, right) =>
     left.topic < right.topic ? -1 : left.topic > right.topic ? 1 : 0,
   );

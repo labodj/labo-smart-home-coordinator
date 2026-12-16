@@ -5,13 +5,120 @@ import { join } from "node:path";
 import {
   buildCliInspectionReport,
   createLogger,
+  loadCliConfiguration,
   loadMqttOptions,
   loadSystemConfig,
   parseCliArgs,
   reloadCoordinatorConfig,
+  runDemo,
 } from "../cli";
 
 describe("CLI helpers", () => {
+  it("uses v2 deployment options without loading broker credentials", async () => {
+    const root = await mkdtemp(join(tmpdir(), "lsh stack "));
+    try {
+      const path = join(root, "deployment.json");
+      const settings = {
+        protocol: "msgpack",
+        lshBasePath: "house/",
+        clickTimeout: 0.25,
+        watchdogInterval: 12,
+        subscriptionQos: { state: 0 },
+        otherActorsTopic: "house/external",
+      };
+      const deployment = {
+        schema: "lsh-stack-config/v2",
+        coordinator: { options: settings, systemConfig: { devices: [{ name: "hall" }] } },
+        deploy: { bridge: { ota: { brokerPassword: "irrelevant" } } },
+      };
+      await writeFile(path, JSON.stringify(deployment));
+      const { options, systemConfig } = await loadCliConfiguration(
+        [
+          "--stack",
+          path,
+          "--print-effective-config",
+          "--explain-subscriptions",
+          "--qos-events",
+          "0",
+        ],
+        { LSH_COORDINATOR_QOS_EVENTS: "1", LSH_COORDINATOR_WATCHDOG_INTERVAL: "9" },
+      );
+      expect(options.password).toBeUndefined();
+      expect(options.otherActorsTopic).toBe("house/external");
+      const report = buildCliInspectionReport(options, systemConfig);
+      expect(report.effectiveConfig?.coordinatorOptions).toMatchObject({
+        lshBasePath: "house/",
+        protocol: "msgpack",
+        clickTimeout: 0.25,
+        watchdogInterval: 9,
+        subscriptionQos: { state: 0, events: 0, bridge: 2 },
+      });
+      expect(report.subscriptions).toContainEqual(
+        expect.objectContaining({ topic: "house/hall/state", qos: 0 }),
+      );
+      const coordinator = { reloadSystemConfig: jest.fn().mockResolvedValue(undefined) };
+      deployment.coordinator.systemConfig.devices = [{ name: "room" }];
+      await writeFile(path, JSON.stringify(deployment));
+      await reloadCoordinatorConfig(coordinator, options);
+      expect(coordinator.reloadSystemConfig).toHaveBeenCalledWith(
+        deployment.coordinator.systemConfig,
+      );
+      settings.clickTimeout = 2;
+      await writeFile(path, JSON.stringify(deployment));
+      await expect(reloadCoordinatorConfig(coordinator, options)).rejects.toThrow(/restart/i);
+      expect(coordinator.reloadSystemConfig).toHaveBeenCalledTimes(1);
+      await writeFile(path, JSON.stringify({ ...deployment, schema: "lsh-stack-config/v1" }));
+      await expect(loadCliConfiguration(["--stack", path], {})).rejects.toThrow(/lsh-stack-config/);
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("reads editor duration units and rejects explicit nulls in a stack", async () => {
+    const root = await mkdtemp(join(tmpdir(), "durations "));
+    const path = join(root, "deployment.json");
+    const load = async (options: Record<string, unknown>) => {
+      await writeFile(
+        path,
+        JSON.stringify({
+          schema: "lsh-stack-config/v2",
+          coordinator: { options, systemConfig: { devices: [{ name: "hall" }] } },
+        }),
+      );
+      return loadCliConfiguration(["--stack", path], {});
+    };
+    try {
+      await expect(load({ clickTimeout: "250ms", watchdogInterval: "1m" })).resolves.toMatchObject({
+        options: { clickTimeout: 0.25, watchdogInterval: 60 },
+      });
+      await expect(load({ clickTimeout: null })).rejects.toThrow(/Click Confirm Timeout/);
+      await expect(load({ serviceTopic: null })).rejects.toThrow(/Service Topic/);
+      await expect(load({ subscriptionQos: { state: null } })).rejects.toThrow(
+        /State Subscription QoS/,
+      );
+    } finally {
+      await rm(root, { recursive: true, force: true });
+    }
+  });
+
+  it("rejects an empty QoS setting rather than selecting QoS zero", () => {
+    expect(() => parseCliArgs([], { LSH_COORDINATOR_QOS_EVENTS: " " })).toThrow(/0, 1 or 2/);
+  });
+
+  it("rejects conflicting files before opening either source", async () => {
+    await expect(loadCliConfiguration(["--config", "a", "--stack", "b"], {})).rejects.toThrow(
+      /--config.*--stack/,
+    );
+    await expect(loadCliConfiguration(["--stack", "a", "--stack", "b"], {})).rejects.toThrow(
+      /--stack/,
+    );
+  });
+
+  it("runs a complete distributed click demo in memory", async () => {
+    const [, message] = (await runDemo()).split("\n");
+    expect(message).toBe('LSH/kitchen/IN {"p":12,"s":[1]}');
+  });
+
   it("parses command line arguments over environment defaults", () => {
     expect(
       parseCliArgs(
@@ -52,7 +159,7 @@ describe("CLI helpers", () => {
       parseCliArgs(
         [
           "--homie-base-path",
-          "homie/custom/",
+          "custom/5/",
           "--lsh-base-path",
           "LABO/",
           "--service-topic",
@@ -103,7 +210,7 @@ describe("CLI helpers", () => {
         {},
       ),
     ).toMatchObject({
-      homieBasePath: "homie/custom/",
+      homieBasePath: "custom/5/",
       lshBasePath: "LABO/",
       serviceTopic: "LABO/service",
       protocol: "msgpack",

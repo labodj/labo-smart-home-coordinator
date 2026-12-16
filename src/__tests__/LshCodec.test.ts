@@ -26,14 +26,8 @@ describe("LshCodec", () => {
       expect(() => codec.decode(Buffer.from([0xc1]), "msgpack")).toThrow();
     });
 
-    it("throws when MsgPack mode receives a string payload", () => {
-      expect(() => codec.decode('{"p":5}', "msgpack")).toThrow(
-        "MsgPack payloads must arrive as Buffers.",
-      );
-    });
-
-    it("throws when MsgPack mode receives an already-parsed object payload", () => {
-      expect(() => codec.decode({ p: 5 }, "msgpack")).toThrow(
+    it.each(['{"p":5}', { p: 5 }])("requires a raw MsgPack buffer instead of %p", (value) => {
+      expect(() => codec.decode(value, "msgpack")).toThrow(
         "MsgPack payloads must arrive as Buffers.",
       );
     });
@@ -65,16 +59,9 @@ describe("LshCodec", () => {
       const result = codec.encode(data, "msgpack");
 
       expect(Buffer.isBuffer(result)).toBe(true);
-      expect(codec.decode(result, "msgpack")).toEqual(data);
-    });
-
-    it("keeps MsgPack payloads backed by an ArrayBuffer view", () => {
-      const data = { p: 1, n: "test" };
-      const result = codec.encode(data, "msgpack");
-
-      expect(Buffer.isBuffer(result)).toBe(true);
       expect(result.buffer).toBeInstanceOf(ArrayBuffer);
       expect(result.byteLength).toBeGreaterThan(0);
+      expect(codec.decode(result, "msgpack")).toEqual(data);
     });
 
     it("returns the object unchanged when protocol is json", () => {

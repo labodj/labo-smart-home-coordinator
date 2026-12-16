@@ -405,7 +405,7 @@ describe("LshLogicService - Network Click Logic", () => {
       run: () => ReturnType<ServiceHarness["sendEvents"]>;
     }> = [
       {
-        expectedMessage: "Target actor 'offline_act' bridge is offline.",
+        expectedMessage: "Target actor 'offline-act' bridge is offline.",
         run: () => {
           const systemConfig: SystemConfig = {
             devices: [
@@ -414,17 +414,17 @@ describe("LshLogicService - Network Click Logic", () => {
                 longClickButtons: [
                   {
                     id: 1,
-                    actors: [{ name: "offline_act", allActuators: true, actuators: [] }],
+                    actors: [{ name: "offline-act", allActuators: true, actuators: [] }],
                     otherActors: [],
                   },
                 ],
               },
-              { name: "offline_act" },
+              { name: "offline-act" },
             ],
           };
           const { setDeviceOnline, sendEvents, sendHomieState } = createClickHarness(systemConfig);
           setDeviceOnline("sender");
-          sendHomieState("offline_act", "lost");
+          sendHomieState("offline-act", "lost");
           return startClick(sendEvents, "sender");
         },
       },

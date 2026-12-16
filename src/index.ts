@@ -5,6 +5,8 @@
  * generated protocol constants, but not the MQTT.js adapter. Consumers that want
  * broker ownership should import from `labo-smart-home-coordinator/mqtt`.
  */
+import { version } from "../package.json";
+
 export {
   LaboSmartHomeCoordinator,
   type CoordinatorLogger,
@@ -51,4 +53,4 @@ export {
   LSH_PROTOCOL_SPEC_REVISION,
   LSH_WIRE_PROTOCOL_MAJOR,
 } from "./types";
-export { PACKAGE_VERSION } from "./version";
+export const PACKAGE_VERSION = version;

@@ -9,11 +9,10 @@
  */
 import { EventEmitter } from "node:events";
 
-import { normalizeCoordinatorOptions } from "./config";
+import { normalizeCoordinatorOptions, STARTUP_BOOT_DELAY_MS } from "./config";
 import type { CoordinatorOptionsInput } from "./config";
 import { LshCodec } from "./LshCodec";
 import { LshLogicService } from "./LshLogicService";
-import { createAppValidators, validateSystemConfigOrThrow } from "./schemas";
 import { buildCoordinatorMqttSubscriptions } from "./subscriptions";
 import { buildTopicSetSignature, normalizeInboundTopic } from "./topic-helpers";
 import { LshProtocol, Output } from "./types";
@@ -96,13 +95,6 @@ type LowPriorityTracking = Pick<
 type DispatchedLowPriorityTracking = LowPriorityTracking &
   Pick<LowPriorityQueuedMessage, "startupVerificationDeviceCommand">;
 
-/**
- * Small delay used before replaying bridge-local BOOT at startup.
- *
- * The delay gives retained MQTT snapshots a chance to arrive first; if the
- * snapshots are already complete, the coordinator avoids an unnecessary replay.
- */
-const STARTUP_BOOT_DELAY_MS = 500;
 const LOW_PRIORITY_DRAIN_MIN_DELAY_MS = 50;
 const LOW_PRIORITY_DRAIN_JITTER_MS = 200;
 
@@ -128,7 +120,6 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
   private readonly logger?: CoordinatorLogger;
   private readonly service: LshLogicService;
   private readonly codec = new LshCodec();
-  private readonly validators = createAppValidators();
 
   private cleanupInterval: NodeJS.Timeout | null = null;
   private watchdogInterval: NodeJS.Timeout | null = null;
@@ -164,18 +155,8 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
     this.logger = runtimeOptions.logger;
 
     this.service = new LshLogicService(
-      {
-        lshBasePath: this.options.lshBasePath,
-        homieBasePath: this.options.homieBasePath,
-        serviceTopic: this.options.serviceTopic,
-        protocol: this.options.protocol,
-        otherDevicesPrefix: this.options.otherDevicesPrefix,
-        clickTimeout: this.options.clickTimeout,
-        interrogateThreshold: this.options.interrogateThreshold,
-        pingTimeout: this.options.pingTimeout,
-      },
+      this.options,
       runtimeOptions.otherActorStateReader ?? new EmptyOtherActorStateReader(),
-      this.validators,
     );
   }
 
@@ -278,8 +259,9 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
   }
 
   private applySystemConfig(config: SystemConfig, mode: ConfigLoadMode): void {
+    let logMessage: string;
     try {
-      validateSystemConfigOrThrow(config, this.validators.validateSystemConfig);
+      logMessage = this.service.updateSystemConfig(config);
     } catch (error) {
       if (mode === "startup") this.setStatus("config_error");
       throw error;
@@ -290,7 +272,6 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
     }
     this.invalidateLowPriorityDrain();
 
-    const logMessage = this.service.updateSystemConfig(config);
     this.log(logMessage);
     const activeConfig = this.service.getSystemConfig();
     if (activeConfig) {

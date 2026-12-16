@@ -7,6 +7,7 @@
 
 import type { ValidateFunction } from "ajv";
 import Ajv from "ajv";
+import { HOMIE_ID } from "./config";
 import type {
   AnyBridgeTopicPayload,
   AnyEventsTopicPayload,
@@ -35,7 +36,7 @@ const nonEmptyStringSchema = {
 
 const mqttTopicSegmentSchema = {
   ...nonEmptyStringSchema,
-  pattern: "^[A-Za-z0-9_-]+$",
+  pattern: HOMIE_ID.source,
 } as const;
 
 const clickTypeEnum = Object.values(ClickType).filter(
@@ -63,97 +64,24 @@ function hasUniqueItemProperty(propertyName: string, data: unknown): boolean {
   return true;
 }
 
-function hasCaseInsensitiveUniqueItemProperty(propertyName: string, data: unknown): boolean {
-  if (!Array.isArray(data)) {
-    return true;
-  }
-
-  const seen = new Set<string>();
-  for (const item of data) {
-    if (item === null || typeof item !== "object" || Array.isArray(item)) {
-      continue;
-    }
-
-    const value = (item as Record<string, unknown>)[propertyName];
-    if (typeof value !== "string") {
-      continue;
-    }
-
-    const normalizedValue = value.toLowerCase();
-    if (seen.has(normalizedValue)) {
-      return false;
-    }
-    seen.add(normalizedValue);
-  }
-
-  return true;
-}
-
 function hasValidActorReferences(data: unknown): boolean {
-  if (data === null || typeof data !== "object" || Array.isArray(data)) {
-    return true;
-  }
+  // AJV can run this keyword before checking the shape of the document.
+  // Leave structural errors to the schema and only check cross-device links here.
+  const devices = (data as Partial<SystemConfig> | null)?.devices;
+  if (!Array.isArray(devices)) return true;
 
-  const devices = (data as { devices?: unknown }).devices;
-  if (!Array.isArray(devices)) {
-    return true;
-  }
-
-  const configuredDeviceNames = new Set<string>();
+  const known = new Set(devices.map((device) => device?.name));
   for (const device of devices) {
-    if (device === null || typeof device !== "object" || Array.isArray(device)) {
-      continue;
-    }
-
-    const deviceName = (device as { name?: unknown }).name;
-    if (typeof deviceName === "string") {
-      configuredDeviceNames.add(deviceName);
-    }
-  }
-
-  for (const device of devices) {
-    if (device === null || typeof device !== "object" || Array.isArray(device)) {
-      continue;
-    }
-
-    const buttonGroups = [
-      (device as { longClickButtons?: unknown }).longClickButtons,
-      (device as { superLongClickButtons?: unknown }).superLongClickButtons,
-    ];
-
-    for (const buttonGroup of buttonGroups) {
-      if (!Array.isArray(buttonGroup)) {
-        continue;
-      }
-
-      for (const buttonAction of buttonGroup) {
-        if (
-          buttonAction === null ||
-          typeof buttonAction !== "object" ||
-          Array.isArray(buttonAction)
-        ) {
-          continue;
-        }
-
-        const actors = (buttonAction as { actors?: unknown }).actors;
-        if (!Array.isArray(actors)) {
-          continue;
-        }
-
-        for (const actor of actors) {
-          if (actor === null || typeof actor !== "object" || Array.isArray(actor)) {
-            continue;
-          }
-
-          const actorName = (actor as { name?: unknown }).name;
-          if (typeof actorName === "string" && !configuredDeviceNames.has(actorName)) {
-            return false;
-          }
+    for (const buttons of [device?.longClickButtons, device?.superLongClickButtons]) {
+      if (!Array.isArray(buttons)) continue;
+      for (const button of buttons) {
+        const actors = button?.actors;
+        if (Array.isArray(actors) && actors.some((actor) => !known.has(actor?.name))) {
+          return false;
         }
       }
     }
   }
-
   return true;
 }
 
@@ -260,14 +188,13 @@ export const systemConfigSchema = {
     devices: {
       type: "array",
       uniqueItemProperty: "name",
-      caseInsensitiveUniqueItemProperty: "name",
       items: {
         type: "object",
         properties: {
           name: {
             ...mqttTopicSegmentSchema,
             description:
-              "The unique name of the device. Must be a single MQTT topic segment using only letters, digits, '_' or '-'.",
+              "The unique Homie 5 device ID, using lowercase letters, digits and hyphens.",
           },
           longClickButtons: {
             type: "array",
@@ -532,26 +459,13 @@ export interface AppValidators {
   validateAnyBridgeTopic: ValidateFunction<AnyBridgeTopicPayload>;
 }
 
-/**
- * Factory function to create and configure an AJV instance and compile all schemas.
- * This centralizes AJV setup and ensures consistency. Pre-compiling the schemas
- * into validation functions is a major performance optimization.
- * @returns An object containing all compiled validation functions for the application.
- */
-export function createAppValidators(): AppValidators {
+function schemaCompiler(): Ajv {
   const ajv = new Ajv({ discriminator: false, allErrors: true });
   ajv.addKeyword({
     keyword: "uniqueItemProperty",
     type: "array",
     schemaType: "string",
     validate: hasUniqueItemProperty,
-    errors: false,
-  });
-  ajv.addKeyword({
-    keyword: "caseInsensitiveUniqueItemProperty",
-    type: "array",
-    schemaType: "string",
-    validate: hasCaseInsensitiveUniqueItemProperty,
     errors: false,
   });
   ajv.addKeyword({
@@ -562,6 +476,12 @@ export function createAppValidators(): AppValidators {
     errors: false,
   });
 
+  return ajv;
+}
+
+/** Runtime validators keep their own AJV error state. */
+export function createAppValidators(): AppValidators {
+  const ajv = schemaCompiler();
   return {
     validateSystemConfig: ajv.compile<SystemConfig>(systemConfigSchema),
     validateDeviceDetails: ajv.compile<DeviceDetailsPayload>(deviceDetailsPayloadSchema),
@@ -573,14 +493,18 @@ export function createAppValidators(): AppValidators {
   };
 }
 
-/**
- * Report the same JSON paths in the CLI and the running coordinator.
- * A long-lived runtime can reuse its compiled validator across reloads.
- */
+// CLI and adapter validation is synchronous. Keep just the system schema for
+// these checks and read its error details before returning to the event loop.
+let standaloneConfigValidator: ValidateFunction<SystemConfig> | undefined;
+
+/** Report the same JSON paths in the CLI and the running coordinator. */
 export const validateSystemConfigOrThrow = (
   systemConfig: SystemConfig,
-  validate = createAppValidators().validateSystemConfig,
+  validator?: ValidateFunction<SystemConfig>,
 ): void => {
+  const validate =
+    validator ??
+    (standaloneConfigValidator ??= schemaCompiler().compile<SystemConfig>(systemConfigSchema));
   if (validate(systemConfig)) {
     return;
   }

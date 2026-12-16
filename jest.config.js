@@ -9,7 +9,6 @@ module.exports = {
     "!src/__tests__/**",
     "!src/index.ts",
     "!src/mqtt.ts",
-    "!src/version.ts",
   ],
   coveragePathIgnorePatterns: ["/src/__tests__/helpers/"],
   coverageThreshold: {

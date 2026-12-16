@@ -240,7 +240,8 @@ describe("schemas", () => {
   });
 
   it("rejects device names that are not valid MQTT topic segments", () => {
-    const invalidNames = ["bad/name", "bad+name", "bad#name", "bad name"];
+    const invalidNames = ["bad/name", "bad+name", "bad#name", "bad name", "bad_name", "Bad"];
+    expect(validators.validateSystemConfig({ devices: [{ name: "-hall--lights-" }] })).toBe(true);
 
     for (const name of invalidNames) {
       const isValid = validators.validateSystemConfig({

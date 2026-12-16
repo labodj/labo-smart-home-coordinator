@@ -1,12 +1,9 @@
 /**
  * @file Lifecycle helper functions shared by the LSH logic service.
  *
- * These helpers keep reachability classification and configuration sanity checks
- * small, pure and easy to test. The service imports them instead of duplicating
- * the same bridge/controller recovery rules in startup, watchdog and reload
- * paths.
+ * Startup, watchdog and reload must agree on when to probe a Bridge.
  */
-import type { DeviceState, SystemConfig } from "./types";
+import type { DeviceState } from "./types";
 
 /**
  * Collects actions to be performed at the end of a watchdog cycle.
@@ -49,29 +46,4 @@ export const classifyDeviceRecoveryPath = (
  */
 export const shouldProbeBridgeForRecoveryPath = (recoveryPath: DeviceRecoveryPath): boolean => {
   return recoveryPath !== "controller_reachable";
-};
-
-/**
- * Returns the first actor reference that does not resolve to a configured
- * device name, or `null` if the config is self-consistent.
- */
-export const findUnknownActorReference = (
-  config: SystemConfig,
-): { sourceDeviceName: string; actorName: string } | null => {
-  const knownDeviceNames = new Set(config.devices.map(({ name }) => name));
-
-  for (const device of config.devices) {
-    for (const buttonConfig of [
-      ...(device.longClickButtons ?? []),
-      ...(device.superLongClickButtons ?? []),
-    ]) {
-      for (const actor of buttonConfig.actors ?? []) {
-        if (!knownDeviceNames.has(actor.name)) {
-          return { sourceDeviceName: device.name, actorName: actor.name };
-        }
-      }
-    }
-  }
-
-  return null;
 };

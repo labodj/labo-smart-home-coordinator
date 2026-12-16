@@ -177,7 +177,7 @@ The common runtime options are:
 
 | Option                 | Default            | Meaning                                      |
 | ---------------------- | ------------------ | -------------------------------------------- |
-| `homieBasePath`        | `homie/5/`         | Homie lifecycle base path.                   |
+| `homieBasePath`        | `homie/5/`         | Single Homie domain followed by `/5/`.       |
 | `lshBasePath`          | `LSH/`             | LSH device topic base path.                  |
 | `serviceTopic`         | `LSH/Node-RED/SRV` | Bridge-wide service topic.                   |
 | `protocol`             | `json`             | LSH command payload protocol.                |

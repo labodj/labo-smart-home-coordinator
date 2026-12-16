@@ -12,7 +12,6 @@ import { DeviceRegistryManager } from "./DeviceRegistryManager";
 import { ClickTransactionManager } from "./ClickTransactionManager";
 import {
   classifyDeviceRecoveryPath,
-  findUnknownActorReference,
   shouldProbeBridgeForRecoveryPath,
   type WatchdogActions,
 } from "./LshLogicService.lifecycle";
@@ -23,7 +22,6 @@ import {
   buildClickCorrelationKey,
   buildClickSlotKey,
   createEmptyServiceResult,
-  isValidMqttTopicSegment,
   isBridgeDiagnosticPayload,
   isDiagnosticOnlyHomieState,
   isHomieLifecycleState,
@@ -38,13 +36,11 @@ import type {
   AlertPayload,
   AlertEventSource,
   AlertEventType,
-  AnyBridgeTopicPayload,
-  AnyEventsTopicPayload,
-  DeviceActuatorsStatePayload,
   DeviceDetailsPayload,
   DeviceEntry,
   DeviceState,
   HomieLifecycleState,
+  MqttMessage,
   NetworkClickConfirmPayload,
   NetworkClickRequestPayload,
   OtherActorsCommandPayload,
@@ -52,10 +48,10 @@ import type {
   ServiceResult,
   SystemConfig,
   DeviceRegistrySnapshot,
-  NodeMessage,
 } from "./types";
 import { formatAlertMessage, normalizeActors } from "./utils";
-import type { ValidateFunction } from "ajv";
+import { createAppValidators, validateSystemConfigOrThrow, type AppValidators } from "./schemas";
+import { validateSubscriptionPaths } from "./subscriptions";
 
 const UNHANDLED_TOPIC_INITIAL_LOG_LIMIT = 3;
 const UNHANDLED_TOPIC_REMINDER_INTERVAL = 100;
@@ -103,12 +99,7 @@ export class LshLogicService {
   private readonly serviceTopic: string;
   private readonly snapshotRecoveryRetryMs: number;
   private readonly codec: LshCodec;
-  private readonly validators: {
-    validateDeviceDetails: ValidateFunction;
-    validateActuatorStates: ValidateFunction;
-    validateAnyEventsTopic: ValidateFunction;
-    validateAnyBridgeTopic: ValidateFunction;
-  };
+  private readonly validators: AppValidators;
 
   private systemConfig: SystemConfig | null = null;
   private deviceConfigMap: Map<string, DeviceEntry> = new Map();
@@ -138,12 +129,7 @@ export class LshLogicService {
       pingTimeout: number;
     },
     otherActorsContext: { get(key: string): unknown },
-    validators: {
-      validateDeviceDetails: ValidateFunction;
-      validateActuatorStates: ValidateFunction;
-      validateAnyEventsTopic: ValidateFunction;
-      validateAnyBridgeTopic: ValidateFunction;
-    },
+    validators: AppValidators = createAppValidators(),
   ) {
     this.lshBasePath = config.lshBasePath;
     this.homieBasePath = config.homieBasePath;
@@ -262,7 +248,7 @@ export class LshLogicService {
     const configuredDevices = this.getConfiguredDeviceNames() as string[];
     const unreachableDevices: string[] = [];
     const bridgeOnlyDevices: string[] = [];
-    const recoveryCommands: NodeMessage[] = [];
+    const recoveryCommands: MqttMessage[] = [];
     let devicesNeedingRecovery = 0;
 
     for (const deviceName of configuredDevices) {
@@ -341,36 +327,22 @@ export class LshLogicService {
   }
 
   /**
-   * Updates the service's internal configuration from a new, validated config object.
+   * Validates and replaces the active configuration.
    * It also prunes devices from the registry that are no longer in the new config.
-   * @param newConfig - The new, validated SystemConfig.
+   * @param newConfig - Proposed system configuration.
    * @returns A log message indicating the result of the update.
    */
   public updateSystemConfig(newConfig: SystemConfig): string {
-    const seenDeviceNames = new Map<string, string>();
-    for (const { name } of newConfig.devices) {
-      if (!isValidMqttTopicSegment(name)) {
-        throw new Error(
-          `Invalid device name '${name}'. Device names must be valid single MQTT topic segments.`,
-        );
-      }
-
-      const canonicalName = name.toLowerCase();
-      const previousName = seenDeviceNames.get(canonicalName);
-      if (previousName) {
-        throw new Error(
-          `Configured device names '${previousName}' and '${name}' collide after case-insensitive normalization.`,
-        );
-      }
-      seenDeviceNames.set(canonicalName, name);
-    }
-
-    const unknownActorReference = findUnknownActorReference(newConfig);
-    if (unknownActorReference) {
-      throw new Error(
-        `Configured actor '${unknownActorReference.actorName}' referenced by device '${unknownActorReference.sourceDeviceName}' is not declared in devices[].name.`,
-      );
-    }
+    // Validate before discarding pending clicks or changing any device state.
+    validateSystemConfigOrThrow(newConfig, this.validators.validateSystemConfig);
+    validateSubscriptionPaths(
+      {
+        homieBasePath: this.homieBasePath,
+        lshBasePath: this.lshBasePath,
+        serviceTopic: this.serviceTopic,
+      },
+      newConfig,
+    );
 
     // Keep indexes and nested button actions tied to the same validated snapshot.
     this.systemConfig = structuredClone(newConfig);
@@ -461,16 +433,8 @@ export class LshLogicService {
     return result;
   }
 
-  /**
-   * @internal
-   * Creates an LSH command message, transparently encoding the payload to MsgPack
-   * if the protocol is configured to do so. Otherwise, sends a standard JSON object.
-   * @param topic - The target MQTT topic for the command.
-   * @param payload - The command payload as a JavaScript object.
-   * @param qos - The desired Quality of Service level for the message.
-   * @returns A NodeMessage object ready to be sent.
-   */
-  private _createLshCommand(topic: string, payload: object, qos: 0 | 1 | 2): NodeMessage {
+  /** Encode only at the MQTT boundary so the service works with structured commands. */
+  private _createLshCommand(topic: string, payload: object, qos: 0 | 1 | 2): MqttMessage {
     const encodedPayload = this.codec.encode(payload, this.protocol);
     return { topic, payload: encodedPayload, qos };
   }
@@ -491,13 +455,13 @@ export class LshLogicService {
     }
   }
 
-  private _buildDevicePingCommands(deviceNames: Iterable<string>): NodeMessage[] {
+  private _buildDevicePingCommands(deviceNames: Iterable<string>): MqttMessage[] {
     return Array.from(deviceNames, (deviceName) =>
       this._createLshCommand(this._deviceCommandTopic(deviceName), { p: LshProtocol.PING }, 1),
     );
   }
 
-  private _buildBridgeProbeCommand(): NodeMessage {
+  private _buildBridgeProbeCommand(): MqttMessage {
     return this._createLshCommand(this.serviceTopic, { p: LshProtocol.PING }, 1);
   }
 
@@ -588,7 +552,7 @@ export class LshLogicService {
    * @internal
    */
   private _buildSnapshotRecoveryPlan(deviceName: string): {
-    commands: NodeMessage[];
+    commands: MqttMessage[];
     reason: "details_and_state" | "state_only" | null;
   } {
     const device = this.deviceManager.getDevice(deviceName);
@@ -713,20 +677,12 @@ export class LshLogicService {
     payload: unknown,
     isRetained: boolean,
   ): ServiceResult | null {
-    if (!topic.startsWith(this.homieBasePath)) {
-      return null;
-    }
-
+    // A user may nest LSH under the same prefix. Only claim the lifecycle channel.
+    if (!topic.startsWith(this.homieBasePath) || !topic.endsWith("/$state")) return null;
     const parsedTopic = parseDeviceScopedTopic(topic, this.homieBasePath);
-    if (!parsedTopic) {
-      return this._handleUnhandledTopic(topic);
-    }
-
-    if (parsedTopic.suffix === "/$state") {
-      return this._handleHomieState(parsedTopic.deviceName, payload, isRetained);
-    }
-
-    return this._handleUnhandledTopic(topic);
+    return parsedTopic?.suffix === "/$state"
+      ? this._handleHomieState(parsedTopic.deviceName, payload, isRetained)
+      : null;
   }
 
   private _routeLshTopic(
@@ -1213,7 +1169,7 @@ export class LshLogicService {
       result.warnings.push(`Invalid 'conf' payload from ${deviceName}: ${errorText}`);
       return result;
     }
-    const detailsPayload = payload as DeviceDetailsPayload;
+    const detailsPayload = payload;
     if (detailsPayload.n !== deviceName) {
       result.warnings.push(
         `Device details name mismatch for ${deviceName}: payload name is '${detailsPayload.n}'. Ignoring details payload.`,
@@ -1261,7 +1217,7 @@ export class LshLogicService {
       return result;
     }
     try {
-      const packedBytes = (payload as DeviceActuatorsStatePayload).s;
+      const packedBytes = payload.s;
 
       // Get the device to know how many actuators we expect
       const device = this.deviceManager.getDevice(deviceName);
@@ -1345,7 +1301,7 @@ export class LshLogicService {
       result.warnings.push(`Invalid 'events' payload from ${deviceName}: ${errorText}`);
       return result;
     }
-    const eventsPayload = payload as AnyEventsTopicPayload;
+    const eventsPayload = payload;
     const result = createEmptyServiceResult();
 
     switch (eventsPayload.p) {
@@ -1388,7 +1344,7 @@ export class LshLogicService {
       return result;
     }
 
-    const bridgePayload = payload as AnyBridgeTopicPayload;
+    const bridgePayload = payload;
     const result = createEmptyServiceResult();
 
     if (isBridgeDiagnosticPayload(bridgePayload)) {
@@ -1756,8 +1712,8 @@ export class LshLogicService {
   private buildStateCommands(
     actors: Actor[],
     stateToSet: boolean,
-  ): { commands: NodeMessage[]; warnings: string[] } {
-    const commands: NodeMessage[] = [];
+  ): { commands: MqttMessage[]; warnings: string[] } {
+    const commands: MqttMessage[] = [];
     const warnings: string[] = [];
     const stateValue = stateToSet ? 1 : 0;
     for (const actor of actors) {
@@ -1814,7 +1770,7 @@ export class LshLogicService {
    * @internal
    */
   private _prepareControllerPings(devicesToPingSet: Set<string>): {
-    commands: NodeMessage | NodeMessage[];
+    commands: MqttMessage | MqttMessage[];
     logs: string[];
     stagger: boolean;
   } {

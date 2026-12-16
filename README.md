@@ -1,4 +1,9 @@
-# Labo Smart Home Coordinator
+# Labo Smart Home · Coordinator
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator-dark.webp">
+  <img align="right" width="100" height="100" alt="" src="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator.webp">
+</picture>
 
 [![npm](https://img.shields.io/npm/v/labo-smart-home-coordinator.svg)](https://www.npmjs.com/package/labo-smart-home-coordinator)
 [![CI](https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml/badge.svg?branch=main)](https://github.com/labodj/labo-smart-home-coordinator/actions/workflows/ci.yaml)
@@ -8,16 +13,22 @@
 
 Use the standalone coordinator to let a long press in one room switch a light in another. Skip it for local buttons or if Node-RED already runs LSH logic for these devices.
 
+**Try it offline.** Simulate a long press in the hall and see the kitchen light command. This requires Node.js and the package. It runs in memory with no broker, hardware or configuration files.
+
+```bash
+npx labo-smart-home-coordinator --demo
+```
+
 **Try a distributed action.** Configure [two rooms and a long press](https://github.com/labodj/labo-smart-home/blob/main/examples/README.md#control-another-room). With Node.js installed, validate the generated file from the installation folder.
 
 ```bash
-npx labo-smart-home-coordinator --config generated/system-config.json --validate-config
+npx labo-smart-home-coordinator --stack generated/lsh-stack-config.json --validate-config
 ```
 
 To enable actions on a test broker running on this computer, start the service.
 
 ```bash
-npx labo-smart-home-coordinator --broker mqtt://localhost:1883 --config generated/system-config.json
+npx labo-smart-home-coordinator --broker mqtt://localhost:1883 --stack generated/lsh-stack-config.json
 ```
 
 Check that both controllers appear, then hold the hall button and watch the other room's light. For authentication and service options see [Run it from the CLI](#run-it-from-the-cli).
@@ -51,10 +62,13 @@ npm install labo-smart-home-coordinator
 
 ## Run It from the CLI
 
-In a [launcher-created installation](https://github.com/labodj/labo-smart-home#quick-start),
-run the commands below from the installation directory and use
-`--config ./generated/system-config.json`. To try the coordinator on its own,
-save this as `system-config.json` in the directory where you installed the package:
+For an installation made by the optional [launcher](https://github.com/labodj/labo-smart-home#quick-start),
+use `--stack generated/lsh-stack-config.json`. This reads the devices,
+actions, topics, timeouts, codec and subscription QoS together. The
+deployment file must use `lsh-stack-config/v2`.
+
+To use the Coordinator independently, save this as `system-config.json`
+in the directory where you installed the package.
 
 ```json
 { "devices": [{ "name": "panel" }] }
@@ -190,13 +204,16 @@ unreachable device does not flood the broker.
 
 It subscribes to `conf`, `state`, `events`, `bridge`, and Homie `$state` topics
 for every configured device. It publishes LSH commands to device `IN` topics and
-bridge-wide probes to the configured service topic.
+bridge-wide probes to the configured service topic. Keep the service, alert
+and external actor topics distinct from each other and from those device
+channels. Invalid changes leave the active configuration in place.
 
 Use `--validate-config`, `--print-effective-config`, or
 `--explain-subscriptions` to inspect a generated config without connecting to
 MQTT. The subscription QoS policy is configurable through `subscriptionQos` in
 library mode or the `--qos-*` CLI flags. Send `SIGHUP` to the standalone CLI
-process to reload the JSON config file without reconnecting MQTT.
+process to reload devices and actions without reconnecting MQTT.
+Restart to pick up changed stack options such as timing or topic paths.
 
 ## Documentation
 
@@ -221,9 +238,10 @@ npm run check
 ```
 
 The standalone suite checks the vendored protocol and wire vectors. Run
-`npm run test:contract` to also compare the core and bridge C++ headers. Place
+`npm run test:contract` to compare the installed protocol snapshots with the Core and Bridge. Place
 `lsh-core` and `lsh-bridge` beside this checkout or set `LSH_CORE_ROOT` and
-`LSH_BRIDGE_ROOT` to their paths. CI pins both revisions in its workflow.
+`LSH_BRIDGE_ROOT` to their paths. Tag and manual CI runs pin both
+firmware revisions. Ordinary checks use the local protocol snapshot.
 
 ## License
 

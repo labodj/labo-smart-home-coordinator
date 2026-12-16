@@ -283,31 +283,26 @@ describe("LshLogicService - Watchdog & Health", () => {
     }
   });
 
-  it("should prepare controller-level pings for every configured device when all are silent", () => {
+  it.each([
+    { active: [], silent: ["device-sender", "actor1", "device-silent"] },
+    { active: ["actor1"], silent: ["device-sender", "device-silent"] },
+    { active: ["device-sender", "actor1"], silent: ["device-silent"] },
+  ])("pings only silent devices in configuration order ($silent)", ({ active, silent }) => {
     const nowSpy = mockNow();
     nowSpy.mockReturnValue(START_TIME);
+    const { setDeviceOnline, sendEvents, service } = createLoadedServiceHarness();
+    for (const id of ["device-sender", "actor1", "device-silent"]) setDeviceOnline(id);
+    nowSpy.mockReturnValue(START_TIME + 3500);
+    for (const id of active) sendEvents(id, { p: LshProtocol.PING });
 
-    const { setDeviceOnline, service } = createLoadedServiceHarness();
-    setDeviceOnline("device-sender");
-    setDeviceOnline("actor1");
-    setDeviceOnline("device-silent");
-
-    nowSpy.mockReturnValue(START_TIME + 4000);
+    nowSpy.mockReturnValue(START_TIME + 4001);
     const result = service.runWatchdogCheck();
     const messages = getOutputMessages(result, Output.Lsh);
-
-    expect(messages).toHaveLength(3);
-    expect(messages.map((message) => message.topic)).toEqual([
-      "LSH/device-sender/IN",
-      "LSH/actor1/IN",
-      "LSH/device-silent/IN",
-    ]);
-    expect(messages.map((message) => (message.payload as { p: number }).p)).toEqual([
-      LshProtocol.PING,
-      LshProtocol.PING,
-      LshProtocol.PING,
-    ]);
-    expect(result.staggerLshMessages).toBe(true);
+    expect(messages.map((m) => m.topic)).toEqual(silent.map((id) => `LSH/${id}/IN`));
+    expect(messages.map((m) => (m.payload as { p: number }).p)).toEqual(
+      silent.map(() => LshProtocol.PING),
+    );
+    expect(result.staggerLshMessages).toBe(silent.length > 1 ? true : undefined);
   });
 
   it("should not mark a device stale before its queued watchdog ping is actually dispatched", () => {
@@ -329,58 +324,6 @@ describe("LshLogicService - Watchdog & Health", () => {
     expect(secondResult.messages[Output.Alerts]).toBeUndefined();
   });
 
-  it("should mark a device stale only after the dispatched watchdog ping times out", () => {
-    const nowSpy = mockNow();
-    nowSpy.mockReturnValue(START_TIME);
-
-    const { service, setDeviceOnline } = createLoadedServiceHarness({
-      systemConfig: createSystemConfig("dev1"),
-    });
-    setDeviceOnline("dev1");
-
-    nowSpy.mockReturnValue(START_TIME + 4000);
-    const firstResult = service.runWatchdogCheck();
-    expect(getOutputMessages(firstResult, Output.Lsh)).toHaveLength(1);
-    service.recordDispatchedControllerPing("dev1", START_TIME + 4000);
-
-    nowSpy.mockReturnValue(START_TIME + 9001);
-    const secondResult = service.runWatchdogCheck();
-    expect(getAlertPayload(secondResult).message).toContain("No response to ping");
-  });
-
-  it("should not keep requeueing the same stale-device retry while it is still queued", () => {
-    const nowSpy = mockNow();
-    nowSpy.mockReturnValue(START_TIME);
-
-    const { service, setDeviceOnline, config } = createLoadedServiceHarness({
-      systemConfig: createSystemConfig("dev1"),
-    });
-    setDeviceOnline("dev1");
-
-    nowSpy.mockReturnValue(START_TIME + 4000);
-    const firstResult = service.runWatchdogCheck();
-    expect(getOutputMessages(firstResult, Output.Lsh)).toHaveLength(1);
-    service.recordDispatchedControllerPing("dev1", START_TIME + 4000);
-
-    nowSpy.mockReturnValue(START_TIME + 9001);
-    const timeoutResult = service.runWatchdogCheck();
-    expect(getOutputMessages(timeoutResult, Output.Lsh).map((message) => message.topic)).toEqual([
-      config.serviceTopic,
-      "LSH/dev1/IN",
-    ]);
-    expect(getAlertPayload(timeoutResult).message).toContain("No response to ping");
-
-    nowSpy.mockReturnValue(START_TIME + 9500);
-    const queuedRetryResult = service.runWatchdogCheck();
-    expect(queuedRetryResult.messages[Output.Lsh]).toBeUndefined();
-    expect(queuedRetryResult.messages[Output.Alerts]).toBeUndefined();
-
-    nowSpy.mockReturnValue(START_TIME + 10_000);
-    const nextQueuedRetryResult = service.runWatchdogCheck();
-    expect(nextQueuedRetryResult.messages[Output.Lsh]).toBeUndefined();
-    expect(nextQueuedRetryResult.messages[Output.Alerts]).toBeUndefined();
-  });
-
   it("should do nothing when watchdog runs with no configured devices", () => {
     const { service } = createLoadedServiceHarness({
       systemConfig: createSystemConfig(),
@@ -396,53 +339,7 @@ describe("LshLogicService - Watchdog & Health", () => {
     });
   });
 
-  it("should prepare staggered pings when only some devices are silent", () => {
-    const nowSpy = mockNow();
-    nowSpy.mockReturnValue(START_TIME);
-
-    const { setDeviceOnline, sendEvents, service } = createLoadedServiceHarness();
-    setDeviceOnline("device-sender");
-    setDeviceOnline("actor1");
-    setDeviceOnline("device-silent");
-
-    nowSpy.mockReturnValue(START_TIME + 3500);
-    sendEvents("actor1", { p: LshProtocol.PING });
-
-    nowSpy.mockReturnValue(START_TIME + 4001);
-    const result = service.runWatchdogCheck();
-    const messages = getOutputMessages(result, Output.Lsh);
-
-    expect(messages).toHaveLength(2);
-    expect(result.staggerLshMessages).toBe(true);
-    expect(messages.map((message) => message.topic)).toEqual([
-      "LSH/device-sender/IN",
-      "LSH/device-silent/IN",
-    ]);
-  });
-
-  it("should prepare a single targeted ping without staggering when only one device is silent", () => {
-    const nowSpy = mockNow();
-    nowSpy.mockReturnValue(START_TIME);
-
-    const { setDeviceOnline, sendEvents, service } = createLoadedServiceHarness({
-      systemConfig: createSystemConfig("dev1", "dev2"),
-    });
-    setDeviceOnline("dev1");
-    setDeviceOnline("dev2");
-
-    nowSpy.mockReturnValue(START_TIME + 3500);
-    sendEvents("dev1", { p: LshProtocol.PING });
-
-    nowSpy.mockReturnValue(START_TIME + 4001);
-    const result = service.runWatchdogCheck();
-
-    expect(result.staggerLshMessages).toBeUndefined();
-    expect(getOutputMessages(result, Output.Lsh)).toEqual([
-      expect.objectContaining({ topic: "LSH/dev2/IN" }),
-    ]);
-  });
-
-  it("should emit an alert when a device becomes stale after a timed-out ping", () => {
+  it("alerts once after dispatch and avoids duplicate probes until the retry leaves the queue", () => {
     const nowSpy = mockNow();
     nowSpy.mockReturnValue(START_TIME);
 
@@ -452,7 +349,7 @@ describe("LshLogicService - Watchdog & Health", () => {
     setDeviceOnline("dev1");
 
     nowSpy.mockReturnValue(START_TIME + (config.interrogateThreshold + 1) * 1000);
-    service.runWatchdogCheck();
+    expect(getOutputMessages(service.runWatchdogCheck(), Output.Lsh)).toHaveLength(1);
     service.recordDispatchedControllerPing(
       "dev1",
       START_TIME + (config.interrogateThreshold + 1) * 1000,
@@ -474,6 +371,14 @@ describe("LshLogicService - Watchdog & Health", () => {
       LshProtocol.PING,
     ]);
     expect(result.staggerLshMessages).toBe(true);
+
+    const staleAt = START_TIME + (config.interrogateThreshold + config.pingTimeout + 2) * 1000;
+    for (const delay of [500, 1000, (config.pingTimeout + 2) * 1000]) {
+      nowSpy.mockReturnValue(staleAt + delay);
+      const queued = service.runWatchdogCheck();
+      expect(queued.messages[Output.Alerts]).toBeUndefined();
+      expect(queued.messages[Output.Lsh]).toBeUndefined();
+    }
   });
 
   it("should not treat non-liveness traffic as live watchdog activity", () => {
@@ -570,37 +475,6 @@ describe("LshLogicService - Watchdog & Health", () => {
       config.serviceTopic,
       "LSH/dev1/IN",
     ]);
-  });
-
-  it("should not emit the stale alert again while the device remains stale", () => {
-    const nowSpy = mockNow();
-    nowSpy.mockReturnValue(START_TIME);
-
-    const { setDeviceOnline, service, config } = createLoadedServiceHarness({
-      systemConfig: createSystemConfig("dev1"),
-    });
-    setDeviceOnline("dev1");
-
-    nowSpy.mockReturnValue(START_TIME + (config.interrogateThreshold + 1) * 1000);
-    service.runWatchdogCheck();
-    service.recordDispatchedControllerPing(
-      "dev1",
-      START_TIME + (config.interrogateThreshold + 1) * 1000,
-    );
-
-    nowSpy.mockReturnValue(
-      START_TIME + (config.interrogateThreshold + config.pingTimeout + 2) * 1000,
-    );
-    const firstStaleResult = service.runWatchdogCheck();
-
-    nowSpy.mockReturnValue(
-      START_TIME + (config.interrogateThreshold + 2 * config.pingTimeout + 4) * 1000,
-    );
-    const secondStaleResult = service.runWatchdogCheck();
-
-    expect(getAlertPayload(firstStaleResult).message).toContain("No response to ping");
-    expect(secondStaleResult.messages[Output.Alerts]).toBeUndefined();
-    expect(secondStaleResult.messages[Output.Lsh]).toBeUndefined();
   });
 
   it("should emit only one bridge probe even when multiple devices become stale together", () => {

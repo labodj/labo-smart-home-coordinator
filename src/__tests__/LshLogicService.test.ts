@@ -86,6 +86,15 @@ describe("LshLogicService - Core & Config", () => {
       expect(service.getDeviceRegistry()[""]).toBeUndefined();
     });
 
+    it.each(["homie/5/", "homie/5/local/"])(
+      "routes local messages under the Homie root %s",
+      (lshBasePath) => {
+        const room = createLoadedServiceHarness({ config: { lshBasePath } });
+        room.setDeviceOnline("actor1");
+        expect(room.service.getDeviceRegistry().actor1.lastStateTime).toBeGreaterThan(0);
+      },
+    );
+
     it("should suppress repeated unhandled-topic logs per topic", () => {
       loadConfig();
 
@@ -116,36 +125,25 @@ describe("LshLogicService - Core & Config", () => {
       expect(logMessage).toContain("Pruned stale devices from registry");
     });
 
-    it("should reject runtime configs with invalid or case-colliding device names", () => {
-      expect(() =>
-        service.updateSystemConfig({
-          devices: [{ name: "bad/name" }],
-        }),
-      ).toThrow(/valid single MQTT topic segments/);
-
-      expect(() =>
-        service.updateSystemConfig({
-          devices: [{ name: "Foo" }, { name: "foo" }],
-        }),
-      ).toThrow(/collide after case-insensitive normalization/);
-    });
-
-    it("should reject runtime configs whose actors reference unknown devices", () => {
-      expect(() =>
-        service.updateSystemConfig({
-          devices: [
-            {
-              name: "sender",
-              longClickButtons: [
-                {
-                  id: 1,
-                  actors: [{ name: "ghost", allActuators: true, actuators: [] }],
-                },
-              ],
-            },
-          ],
-        }),
-      ).toThrow(/Configured actor 'ghost'/);
+    it("keeps the active devices across invalid replacements", () => {
+      loadConfig();
+      const original = service.getSystemConfig();
+      for (const devices of [
+        [{ name: "bad/name" }],
+        [{ name: "Uppercase" }],
+        [{ name: "dup" }, { name: "dup" }],
+        [
+          {
+            name: "sender",
+            longClickButtons: [
+              { id: 1, actors: [{ name: "missing", allActuators: true, actuators: [] }] },
+            ],
+          },
+        ],
+      ]) {
+        expect(() => service.updateSystemConfig({ devices })).toThrow(/Invalid coordinator config/);
+        expect(service.getSystemConfig()).toEqual(original);
+      }
     });
 
     it("should discard pending click transactions whenever the config is reloaded", () => {

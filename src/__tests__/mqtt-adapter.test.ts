@@ -24,6 +24,39 @@ const createMockClient = () => {
 };
 
 describe("LaboSmartHomeCoordinatorMqtt", () => {
+  it("preserves config events and skips only confirmed, identical subscriptions", async () => {
+    const { client } = createMockClient();
+    const runtime = new LaboSmartHomeCoordinatorMqtt({
+      brokerUrl: "mqtt://example.invalid",
+      systemConfig,
+      clientFactory: jest.fn().mockResolvedValue(client),
+    });
+    const configChanged = jest.fn();
+    runtime.getCoordinator().on("config", configChanged);
+    try {
+      await runtime.start();
+      await runtime.reloadSystemConfig(systemConfig);
+      const updated = {
+        devices: [{ name: "source", longClickButtons: [{ id: 1, otherActors: ["lamp"] }] }],
+      };
+      await runtime.reloadSystemConfig(updated);
+      expect(configChanged).toHaveBeenCalledTimes(3);
+      expect(configChanged).toHaveBeenLastCalledWith(updated);
+      expect(client.subscribeAsync).toHaveBeenCalledTimes(1);
+      expect(client.unsubscribeAsync).not.toHaveBeenCalled();
+      const next = { devices: [...updated.devices, { name: "hall" }] };
+      jest.spyOn(client, "subscribeAsync").mockRejectedValueOnce(new Error("retry"));
+      await expect(runtime.reloadSystemConfig(next)).rejects.toThrow("retry");
+      await runtime.reloadSystemConfig(next);
+      expect(client.subscribeAsync).toHaveBeenCalledTimes(3);
+      await runtime.stop();
+      await runtime.start();
+      expect(client.subscribeAsync).toHaveBeenCalledTimes(4);
+    } finally {
+      await runtime.stop();
+    }
+  });
+
   it("closes a failed subscription and allows a fresh concurrent start", async () => {
     const first = createMockClient().client;
     const second = createMockClient().client;
@@ -502,15 +535,32 @@ describe("LaboSmartHomeCoordinatorMqtt", () => {
     }
   });
 
+  it("rejects conflicting outputs before connecting", async () => {
+    const clientFactory = jest.fn();
+    const runtime = new LaboSmartHomeCoordinatorMqtt({
+      brokerUrl: "mqtt://example.invalid",
+      systemConfig,
+      clientFactory,
+      alertsTopic: "home/output",
+      otherActorsTopic: " home/output ",
+    });
+    await expect(runtime.start()).rejects.toThrow("Duplicate MQTT output");
+    expect(clientFactory).not.toHaveBeenCalled();
+  });
+
   it("rejects invalid reload config before changing broker subscriptions", async () => {
     const { client } = createMockClient();
     const runtime = new LaboSmartHomeCoordinatorMqtt({
       brokerUrl: "mqtt://broker.local:1883",
       systemConfig,
       clientFactory: jest.fn().mockResolvedValue(client),
+      otherActorsTopic: "LSH/room/IN",
     });
 
     await runtime.start();
+    await expect(runtime.reloadSystemConfig({ devices: [{ name: "room" }] })).rejects.toThrow(
+      /overlaps/,
+    );
     await expect(runtime.reloadSystemConfig({ devices: [{ name: "bad/name" }] })).rejects.toThrow(
       "Invalid coordinator config",
     );

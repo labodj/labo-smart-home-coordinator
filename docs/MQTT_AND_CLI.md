@@ -18,8 +18,8 @@ fit.
 Install Node.js with npm. In an empty working directory, download the
 [minimal system configuration](../examples/system-config.minimal.json) with
 GitHub's **Download raw file** button and save it as `system-config.json`.
-If you used the LSH launcher, use your installation's
-`generated/system-config.json` instead. Validate the file before starting MQTT:
+Validate this independent configuration before starting MQTT. For a launcher
+project skip to [using the generated stack](#use-the-generated-stack).
 
 ```bash
 npx labo-smart-home-coordinator --config ./system-config.json --validate-config
@@ -42,10 +42,26 @@ LSH_COORDINATOR_CONFIG=./system-config.json \
 npx labo-smart-home-coordinator
 ```
 
-The CLI reads the config file at startup. Send `SIGHUP` to reload that file
-without reconnecting to MQTT; the runtime validates the new config before
-replacing the active one and reconciles the broker subscription set. Library
-users can call `updateSystemConfig` for runtime updates.
+## Use the generated stack
+
+The CLI reads the config file at startup. Use `--config` for an independent
+system JSON file. When the optional LSH launcher generated your installation,
+use one command to validate the deployment offline.
+
+```bash
+npx labo-smart-home-coordinator --stack generated/lsh-stack-config.json --print-effective-config --explain-subscriptions
+```
+
+The service reads `coordinator.systemConfig` and `coordinator.options` from
+a `lsh-stack-config/v2` deployment. Supply broker credentials separately. An explicit
+flag overrides an environment setting, then file options and finally built-in
+defaults apply. Choose one of `--stack` and `--config`. The latter supplies
+devices and actions only.
+
+Use `SIGHUP` to reload devices and actions while keeping the MQTT connection.
+The runtime validates the replacement first. An unchanged topic and QoS set
+needs no new subscription once confirmed. Restart the service for changes
+to the stack's runtime options. Library users can call `updateSystemConfig`.
 
 ## MQTT Authentication
 
@@ -185,6 +201,7 @@ the standalone CLI logs.
 | -------------------------- | ------------------------------------------ |
 | `--broker`                 | `LSH_COORDINATOR_MQTT_URL`                 |
 | `--config`                 | `LSH_COORDINATOR_CONFIG`                   |
+| `--stack`                  | CLI only                                   |
 | `--homie-base-path`        | `LSH_COORDINATOR_HOMIE_BASE_PATH`          |
 | `--lsh-base-path`          | `LSH_COORDINATOR_LSH_BASE_PATH`            |
 | `--service-topic`          | `LSH_COORDINATOR_SERVICE_TOPIC`            |

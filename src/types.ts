@@ -35,12 +35,6 @@ export interface MqttMessage {
   [key: string]: unknown;
 }
 
-/**
- * Backward-compatible internal alias used by the ported service code. Public
- * consumers should prefer `MqttMessage`.
- */
-export type NodeMessage = MqttMessage;
-
 /** MQTT Quality of Service values accepted by MQTT.js and Node-RED mqtt-in. */
 export type MqttQoS = 0 | 1 | 2;
 
@@ -106,17 +100,15 @@ export enum Output {
   Debug = 4,
 }
 
-/**
- * Defines the structure for service-layer output batches, allowing messages to
- * be targeted to specific logical outputs by their enum key.
- */
+type Batch<T> = T | T[];
+
+/** Subscription changes go to the MQTT input, independently of outbound messages. */
 export type OutputMessages = {
-  [Output.Lsh]?: NodeMessage | NodeMessage[];
-  [Output.OtherActors]?: NodeMessage | NodeMessage[];
-  [Output.Alerts]?: NodeMessage | NodeMessage[];
-  [Output.Configuration]?:
-    MqttSubscribeMsg | MqttUnsubscribeMsg | Array<MqttSubscribeMsg | MqttUnsubscribeMsg>;
-  [Output.Debug]?: NodeMessage | NodeMessage[];
+  [Output.Lsh]?: Batch<MqttMessage>;
+  [Output.OtherActors]?: Batch<MqttMessage>;
+  [Output.Alerts]?: Batch<MqttMessage>;
+  [Output.Configuration]?: Batch<MqttSubscribeMsg | MqttUnsubscribeMsg>;
+  [Output.Debug]?: Batch<MqttMessage>;
 };
 
 /**

@@ -16,6 +16,7 @@
 
     // --- JavaScript Interoperability ---
     "esModuleInterop": true,
+    "resolveJsonModule": true,
     "forceConsistentCasingInFileNames": true,
 
     // --- Strictness & Best Practices ---

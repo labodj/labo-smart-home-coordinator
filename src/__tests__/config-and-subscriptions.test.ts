@@ -45,6 +45,9 @@ describe("standalone coordinator configuration helpers", () => {
     expect(() => normalizeCoordinatorOptions({ homieBasePath: "homie/5" })).toThrow(
       "Homie Base Path must end with '/'",
     );
+    expect(() => normalizeCoordinatorOptions({ lshBasePath: "LSH\0/" })).toThrow(
+      "LSH Base Path must not contain control characters",
+    );
     expect(() => normalizeCoordinatorOptions({ lshBasePath: "LSH//" })).toThrow(
       "LSH Base Path must not contain empty MQTT topic segments",
     );
@@ -59,6 +62,71 @@ describe("standalone coordinator configuration helpers", () => {
     );
     expect(() => normalizeCoordinatorOptions({ watchdogInterval: -1 })).toThrow(
       "Watchdog Interval must be a positive number",
+    );
+  });
+
+  it.each(["homie/4/", "building/zone/5/", "Homie/5/", "custom_home/5/"])(
+    "requires a Homie 5 root for LSH (%s)",
+    (homieBasePath) => {
+      expect(() => normalizeCoordinatorOptions({ homieBasePath })).toThrow(/Homie 5/);
+    },
+  );
+
+  it.each([
+    ["lshBasePath", "è".repeat(32_759) + "x/"],
+    ["homieBasePath", "h".repeat(65_517) + "/5/"],
+  ])("counts the device and suffix in %s", (key, base) => {
+    // ingresso plus /events or /$state occupies another 15 bytes.
+    const topics = (prefix: string) =>
+      buildCoordinatorMqttSubscriptions(
+        { ...DEFAULT_COORDINATOR_OPTIONS, [key]: prefix },
+        systemConfig,
+      );
+    expect(() => topics(base)).not.toThrow();
+    expect(() => topics("x" + base)).toThrow(/MQTT UTF-8/);
+  });
+
+  it.each(["LSH/ingresso/IN", "LSH/cucina/state", "homie/5/cucina/$state"])(
+    "keeps the service off device topic %s",
+    (serviceTopic) => {
+      expect(() =>
+        buildCoordinatorMqttSubscriptions(
+          { ...DEFAULT_COORDINATOR_OPTIONS, serviceTopic },
+          systemConfig,
+        ),
+      ).toThrow(/overlaps/);
+    },
+  );
+
+  it("validates the public subscription builder even without starting the coordinator", () => {
+    expect(() =>
+      buildCoordinatorMqttSubscriptions(
+        { ...DEFAULT_COORDINATOR_OPTIONS, homieBasePath: "homie/4/" },
+        systemConfig,
+      ),
+    ).toThrow(/Homie 5/);
+    expect(() =>
+      buildCoordinatorMqttSubscriptions(DEFAULT_COORDINATOR_OPTIONS, { devices: [{ name: "+" }] }),
+    ).toThrow(/device ID/);
+  });
+
+  it("rejects timer overflow without capping elapsed-time thresholds", () => {
+    const maxSeconds = 2_147_483.647;
+    const valid = {
+      watchdogInterval: maxSeconds,
+      pingTimeout: 0.001,
+      interrogateThreshold: 3_000_000,
+    };
+    expect(normalizeCoordinatorOptions(valid)).toMatchObject(valid);
+    expect(() => normalizeCoordinatorOptions({ clickCleanupInterval: maxSeconds + 1 })).toThrow(
+      "timer",
+    );
+    expect(() => normalizeCoordinatorOptions({ watchdogInterval: 0.0001 })).toThrow("timer");
+    expect(() =>
+      normalizeCoordinatorOptions({ initialStateTimeout: 2_147_483, pingTimeout: 0.2 }),
+    ).toThrow("startup timer");
+    expect(() => normalizeCoordinatorOptions({ pingTimeout: true as unknown as number })).toThrow(
+      "positive number",
     );
   });
 
