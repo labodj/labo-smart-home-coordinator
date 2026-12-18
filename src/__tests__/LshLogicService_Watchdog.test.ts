@@ -612,7 +612,7 @@ describe("LshLogicService - Watchdog & Health", () => {
   it("should reject a boot payload on the events topic", () => {
     const { config, service, validators } = createLoadedServiceHarness();
     const invalidBootPayload: unknown = {
-      p: LshProtocol.BOOT_NOTIFICATION,
+      p: LshProtocol.BOOT,
     };
     validators.validateAnyEventsTopic.mockReturnValue(false);
     validators.validateAnyEventsTopic.errors = [

@@ -7,6 +7,7 @@
  * parsing.
  */
 import type { CoordinatorOptions, CoordinatorSubscriptionQosPolicy, MqttQoS } from "./types";
+import { toMilliseconds } from "./utils";
 
 export type CoordinatorOptionsInput = Omit<Partial<CoordinatorOptions>, "subscriptionQos"> & {
   subscriptionQos?: Partial<CoordinatorSubscriptionQosPolicy>;
@@ -181,7 +182,7 @@ export const normalizePositiveNumber = (value: unknown, fieldName: string): numb
     if (unit === "m") normalized *= 60;
     if (unit === "h") normalized *= 3600;
   }
-  if (!Number.isFinite(normalized * 1000) || normalized <= 0) {
+  if (!Number.isFinite(toMilliseconds(normalized)) || normalized <= 0) {
     throw new Error(`${fieldName} must be a positive number.`);
   }
   return normalized;
@@ -282,15 +283,15 @@ export const normalizeCoordinatorOptions = (
     "initialStateTimeout",
     "pingTimeout",
   ] as const) {
-    const ms = normalizedConfig[key] * 1000;
+    const ms = toMilliseconds(normalizedConfig[key]);
     if (ms < 1 || ms > MAX_TIMER_MS) {
       throw new Error(`${numericFields[key]} must fit a Node.js timer (1 to ${MAX_TIMER_MS} ms).`);
     }
   }
   const startupMs =
     STARTUP_BOOT_DELAY_MS +
-    normalizedConfig.initialStateTimeout * 1000 +
-    normalizedConfig.pingTimeout * 1000;
+    toMilliseconds(normalizedConfig.initialStateTimeout) +
+    toMilliseconds(normalizedConfig.pingTimeout);
   if (startupMs > MAX_TIMER_MS) {
     throw new Error("Initial Replay Window and Ping Timeout together exceed the startup timer.");
   }

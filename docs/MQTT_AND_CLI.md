@@ -53,7 +53,7 @@ npx labo-smart-home-coordinator --stack generated/lsh-stack-config.json --print-
 ```
 
 The service reads `coordinator.systemConfig` and `coordinator.options` from
-a `lsh-stack-config/v2` deployment. Supply broker credentials separately. An explicit
+a `lsh-stack-config/v3` deployment. Supply broker credentials separately. An explicit
 flag overrides an environment setting, then file options and finally built-in
 defaults apply. Choose one of `--stack` and `--config`. The latter supplies
 devices and actions only.
@@ -174,8 +174,7 @@ Bridge-wide probes and replay requests are published to:
 LSH/Node-RED/SRV
 ```
 
-That topic name is historical and remains the default for existing LSH
-installations. You can change it with `--service-topic`.
+Use `--service-topic` to match the service topic configured on your Bridges.
 
 Optional external outputs:
 

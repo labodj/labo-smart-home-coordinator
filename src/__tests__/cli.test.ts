@@ -27,7 +27,7 @@ describe("CLI helpers", () => {
         otherActorsTopic: "house/external",
       };
       const deployment = {
-        schema: "lsh-stack-config/v2",
+        schema: "lsh-stack-config/v3",
         coordinator: { options: settings, systemConfig: { devices: [{ name: "hall" }] } },
         deploy: { bridge: { ota: { brokerPassword: "irrelevant" } } },
       };
@@ -81,7 +81,7 @@ describe("CLI helpers", () => {
       await writeFile(
         path,
         JSON.stringify({
-          schema: "lsh-stack-config/v2",
+          schema: "lsh-stack-config/v3",
           coordinator: { options, systemConfig: { devices: [{ name: "hall" }] } },
         }),
       );

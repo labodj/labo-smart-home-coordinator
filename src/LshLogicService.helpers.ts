@@ -17,12 +17,6 @@ import type {
 } from "./types";
 
 /**
- * Bit masks used to unpack the compact actuator-state byte array sent by the
- * firmware. Index 0 matches bit 0, index 7 matches bit 7.
- */
-export const BIT_MASK_8 = [0x01, 0x02, 0x04, 0x08, 0x10, 0x20, 0x40, 0x80] as const;
-
-/**
  * Parsed representation of a device-scoped MQTT topic.
  * `suffix` always starts with `/`, for example `/state` or `/bridge`.
  */
@@ -124,13 +118,9 @@ function mergeOutputSlot<T>(
 
 /** Preserve publication order and propagate nested warnings and scheduling hints. */
 export function mergeServiceResults(target: ServiceResult, source: ServiceResult): void {
-  for (const slot of [Output.Lsh, Output.OtherActors, Output.Alerts, Output.Debug] as const) {
+  for (const slot of [Output.Lsh, Output.OtherActors, Output.Alerts] as const) {
     target.messages[slot] = mergeOutputSlot(target.messages[slot], source.messages[slot]);
   }
-  target.messages[Output.Configuration] = mergeOutputSlot(
-    target.messages[Output.Configuration],
-    source.messages[Output.Configuration],
-  );
   target.logs.push(...source.logs);
   target.warnings.push(...source.warnings);
   target.errors.push(...source.errors);

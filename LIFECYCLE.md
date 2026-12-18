@@ -115,6 +115,12 @@ The watchdog is conservative:
 
 ## Snapshot Recovery
 
+A live bridge loss, a disconnected controller, an unsynchronized runtime or a
+watchdog failure invalidates the last actuator state. The old values remain
+available for diagnostics. A retained replay or a successful ping cannot make
+them current again. Only a fresh state from the controller can authorize a
+partial update. Retained snapshots still work at startup.
+
 Snapshot repair is rate-limited per device.
 
 - If `conf` details are missing, request both `REQUEST_DETAILS` and

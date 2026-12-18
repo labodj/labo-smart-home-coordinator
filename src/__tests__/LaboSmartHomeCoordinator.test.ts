@@ -23,7 +23,7 @@ const systemConfig: SystemConfig = {
       longClickButtons: [
         {
           id: 1,
-          actors: [{ name: "target", allActuators: true, actuators: [] }],
+          actors: [{ name: "target", actuators: "all" }],
           otherActors: [],
         },
       ],
@@ -248,6 +248,23 @@ describe("LaboSmartHomeCoordinator", () => {
     }
   });
 
+  it.each(["homie/", "homie/5/", "homie/5/local/"])(
+    "keeps lifecycle messages textual with MsgPack under %s",
+    async (lshBasePath) => {
+      const coordinator = createCoordinator(systemConfig, { protocol: "msgpack", lshBasePath });
+      await coordinator.start();
+      try {
+        await coordinator.processMqttMessage({
+          topic: "homie/5/source/$state",
+          payload: Buffer.from("ready"),
+        });
+        expect(coordinator.getDeviceRegistry().source.lastHomieState).toBe("ready");
+      } finally {
+        await coordinator.stop();
+      }
+    },
+  );
+
   it("accepts JSON protocol payloads as objects, JSON strings or Buffers", async () => {
     const coordinator = createCoordinator({ devices: [{ name: "source" }] });
     const states: unknown[] = [];
@@ -380,16 +397,11 @@ describe("LaboSmartHomeCoordinator", () => {
     }
   });
 
-  it("runs startup BOOT replay and warm-up timers deterministically", async () => {
+  function startupFixture() {
     jest.useFakeTimers();
     const coordinator = createCoordinator(
       { devices: [{ name: "source" }] },
-      {
-        initialStateTimeout: 0.001,
-        pingTimeout: 0.001,
-        watchdogInterval: 60,
-        clickCleanupInterval: 60,
-      },
+      { initialStateTimeout: 0.001, pingTimeout: 0.001 },
     );
     const mqttMessages: MqttMessage[] = [];
     const logs: string[] = [];
@@ -397,180 +409,94 @@ describe("LaboSmartHomeCoordinator", () => {
     coordinator.on("mqtt", (message) => mqttMessages.push(message));
     coordinator.on("log", (message) => logs.push(message));
     coordinator.on("alert", (payload) => alerts.push(payload));
-
-    await coordinator.start();
-    try {
-      await jest.advanceTimersByTimeAsync(500);
+    const advance = async (ms: number) => {
+      await jest.advanceTimersByTimeAsync(ms);
       await coordinator.flush();
-
-      expect(mqttMessages).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            topic: "LSH/Node-RED/SRV",
-            payload: { p: LshProtocol.BOOT },
-          }),
-        ]),
+    };
+    const bootCount = () => {
+      const requests = mqttMessages.filter(
+        ({ topic, payload }) =>
+          topic === "LSH/Node-RED/SRV" && (payload as { p?: number }).p === LshProtocol.BOOT,
       );
+      for (const { payload } of requests) expect(payload).toEqual({ p: LshProtocol.BOOT });
+      return requests.length;
+    };
+    return { coordinator, mqttMessages, logs, alerts, advance, bootCount };
+  }
 
-      await jest.advanceTimersByTimeAsync(5);
-      await coordinator.flush();
-      expect(logs).toContain("Running initial device state verification.");
+  it.each([
+    { snapshot: "missing", replay: 1 },
+    { snapshot: "complete", replay: 0 },
+  ])(
+    "starts with a $snapshot snapshot and sends $replay BOOT messages",
+    async ({ snapshot, replay }) => {
+      const { coordinator, logs, alerts, advance, bootCount } = startupFixture();
+      try {
+        await coordinator.start();
+        if (snapshot === "complete") await sendDeviceOnline(coordinator, "source");
+        await advance(500);
+        expect(bootCount()).toBe(replay);
+        if (snapshot === "complete") {
+          expect(logs).toContain(
+            "Skipping startup BOOT replay because all configured devices already have authoritative snapshots.",
+          );
+        } else {
+          await advance(5);
+        }
+        expect(logs).toContain("Running initial device state verification.");
+        if (snapshot === "missing") {
+          await advance(5);
+          await coordinator.runWatchdogNow();
+          expect(alerts.length).toBeGreaterThanOrEqual(1);
+        }
+      } finally {
+        await coordinator.stop();
+        jest.useRealTimers();
+      }
+    },
+  );
 
-      await jest.advanceTimersByTimeAsync(5);
-      await coordinator.runWatchdogNow();
-      expect(alerts.length).toBeGreaterThanOrEqual(1);
-    } finally {
-      await coordinator.stop();
-      jest.useRealTimers();
-    }
-  });
+  it.each([
+    { devices: [{ name: "source" }, { name: "garage" }], replay: 1 },
+    { devices: [{ name: "source" }], replay: 0 },
+  ])(
+    "sends $replay BOOT messages after changing the device list to $devices",
+    async ({ devices, replay }) => {
+      const { coordinator, mqttMessages, logs, advance, bootCount } = startupFixture();
+      try {
+        await coordinator.start();
+        await sendDeviceOnline(coordinator, "source");
+        await advance(505);
+        mqttMessages.length = 0;
+        logs.length = 0;
+        await coordinator.updateSystemConfig({ devices });
+        await advance(500);
 
-  it("skips startup BOOT replay when retained snapshots complete during the settle window", async () => {
-    jest.useFakeTimers();
-    const coordinator = createCoordinator(
-      { devices: [{ name: "source" }] },
-      {
-        initialStateTimeout: 0.001,
-        pingTimeout: 0.001,
-        watchdogInterval: 60,
-        clickCleanupInterval: 60,
-      },
-    );
-    const mqttMessages: MqttMessage[] = [];
-    const logs: string[] = [];
-    coordinator.on("mqtt", (message) => mqttMessages.push(message));
-    coordinator.on("log", (message) => logs.push(message));
+        expect(logs).toContain("Running post-config device recovery.");
+        expect(bootCount()).toBe(replay);
+        if (replay) {
+          expect(logs).toContain(
+            "Config update left missing snapshots. Requesting bridge-local BOOT resync.",
+          );
+          await advance(2);
+          expect(logs).toContain("Running initial device state verification.");
+        }
+      } finally {
+        await coordinator.stop();
+        jest.useRealTimers();
+      }
+    },
+  );
 
-    await coordinator.start();
-    try {
-      await sendDeviceOnline(coordinator, "source");
-      await jest.advanceTimersByTimeAsync(500);
-      await coordinator.flush();
-
-      expect(mqttMessages).not.toContainEqual(
-        expect.objectContaining({
-          topic: "LSH/Node-RED/SRV",
-          payload: { p: LshProtocol.BOOT },
-        }),
-      );
-      expect(logs).toContain(
-        "Skipping startup BOOT replay because all configured devices already have authoritative snapshots.",
-      );
-      expect(logs).toContain("Running initial device state verification.");
-    } finally {
-      await coordinator.stop();
-      jest.useRealTimers();
-    }
-  });
-
-  it("runs post-startup recovery after a runtime config adds a missing device", async () => {
-    jest.useFakeTimers();
-    const coordinator = createCoordinator(
-      { devices: [{ name: "source" }] },
-      {
-        initialStateTimeout: 0.001,
-        pingTimeout: 0.001,
-        watchdogInterval: 60,
-        clickCleanupInterval: 60,
-      },
-    );
-    const mqttMessages: MqttMessage[] = [];
-    const logs: string[] = [];
-    coordinator.on("mqtt", (message) => mqttMessages.push(message));
-    coordinator.on("log", (message) => logs.push(message));
-
-    await coordinator.start();
-    try {
-      await sendDeviceOnline(coordinator, "source");
-      await jest.advanceTimersByTimeAsync(505);
-      await coordinator.flush();
-      mqttMessages.length = 0;
-
-      await coordinator.updateSystemConfig({
-        devices: [{ name: "source" }, { name: "garage" }],
-      });
-      await jest.advanceTimersByTimeAsync(500);
-      await coordinator.flush();
-
-      expect(logs).toContain("Running post-config device recovery.");
-      expect(logs).toContain(
-        "Config update left missing snapshots. Requesting bridge-local BOOT resync.",
-      );
-      expect(mqttMessages).toEqual(
-        expect.arrayContaining([
-          expect.objectContaining({
-            topic: "LSH/Node-RED/SRV",
-            payload: { p: LshProtocol.BOOT },
-          }),
-        ]),
-      );
-
-      await jest.advanceTimersByTimeAsync(2);
-      await coordinator.flush();
-      expect(logs).toContain("Running initial device state verification.");
-    } finally {
-      await coordinator.stop();
-      jest.useRealTimers();
-    }
-  });
-
-  it("runs post-startup verification without BOOT when runtime config is already complete", async () => {
-    jest.useFakeTimers();
-    const coordinator = createCoordinator(
-      { devices: [{ name: "source" }] },
-      {
-        initialStateTimeout: 0.001,
-        pingTimeout: 0.001,
-        watchdogInterval: 60,
-        clickCleanupInterval: 60,
-      },
-    );
-    const mqttMessages: MqttMessage[] = [];
-    const logs: string[] = [];
-    coordinator.on("mqtt", (message) => mqttMessages.push(message));
-    coordinator.on("log", (message) => logs.push(message));
-
-    await coordinator.start();
-    try {
-      await sendDeviceOnline(coordinator, "source");
-      await jest.advanceTimersByTimeAsync(505);
-      await coordinator.flush();
-      mqttMessages.length = 0;
-
-      await coordinator.updateSystemConfig({ devices: [{ name: "source" }] });
-      await jest.advanceTimersByTimeAsync(500);
-      await coordinator.flush();
-
-      expect(logs).toContain("Running post-config device recovery.");
-      expect(mqttMessages).not.toContainEqual(
-        expect.objectContaining({
-          topic: "LSH/Node-RED/SRV",
-          payload: { p: LshProtocol.BOOT },
-        }),
-      );
-    } finally {
-      await coordinator.stop();
-      jest.useRealTimers();
-    }
-  });
-
-  it("drops stale low-priority recovery messages after a runtime config change", async () => {
+  it.each(["reload", "stop"])("drops queued low-priority messages on %s", async (action) => {
     jest.useFakeTimers();
     const randomSpy = jest.spyOn(Math, "random").mockReturnValue(1);
-    const coordinator = createCoordinator(
-      { devices: [{ name: "source" }, { name: "target" }] },
-      {
-        initialStateTimeout: 60,
-        pingTimeout: 60,
-        watchdogInterval: 60,
-        clickCleanupInterval: 60,
-      },
-    );
+    const coordinator = createCoordinator({ devices: [{ name: "source" }, { name: "target" }] });
     const mqttMessages: MqttMessage[] = [];
     coordinator.on("mqtt", (message) => mqttMessages.push(message));
 
-    await coordinator.start();
     try {
+      await coordinator.start();
       await getInternals(coordinator).processServiceResult(
         createServiceResult({
           staggerLshMessages: true,
@@ -582,65 +508,16 @@ describe("LaboSmartHomeCoordinator", () => {
           },
         }),
       );
-
       await Promise.resolve();
-      await coordinator.updateSystemConfig({ devices: [{ name: "source" }] });
+      const stopping = action === "stop" ? coordinator.stop() : undefined;
+      if (!stopping) await coordinator.updateSystemConfig({ devices: [{ name: "source" }] });
       await jest.advanceTimersByTimeAsync(300);
+      await stopping;
       await coordinator.flush();
 
       expect(mqttMessages).toEqual([
-        expect.objectContaining({
-          topic: "LSH/source/IN",
-          payload: { p: LshProtocol.PING },
-        }),
+        expect.objectContaining({ topic: "LSH/source/IN", payload: { p: LshProtocol.PING } }),
       ]);
-    } finally {
-      await coordinator.stop();
-      jest.useRealTimers();
-      randomSpy.mockRestore();
-    }
-  });
-
-  it("cancels pending low-priority recovery messages when stopping", async () => {
-    jest.useFakeTimers();
-    const randomSpy = jest.spyOn(Math, "random").mockReturnValue(1);
-    const coordinator = createCoordinator(
-      { devices: [{ name: "source" }, { name: "target" }] },
-      {
-        initialStateTimeout: 60,
-        pingTimeout: 60,
-        watchdogInterval: 60,
-        clickCleanupInterval: 60,
-      },
-    );
-    const mqttMessages: MqttMessage[] = [];
-    coordinator.on("mqtt", (message) => mqttMessages.push(message));
-
-    await coordinator.start();
-    try {
-      await getInternals(coordinator).processServiceResult(
-        createServiceResult({
-          staggerLshMessages: true,
-          messages: {
-            [Output.Lsh]: [
-              { topic: "LSH/source/IN", payload: { p: LshProtocol.PING } },
-              { topic: "LSH/target/IN", payload: { p: LshProtocol.PING } },
-            ],
-          },
-        }),
-      );
-
-      await Promise.resolve();
-      const stopPromise = coordinator.stop();
-      await jest.advanceTimersByTimeAsync(300);
-      await stopPromise;
-      await coordinator.flush();
-
-      expect(mqttMessages).toHaveLength(1);
-      expect(mqttMessages[0]).toMatchObject({
-        topic: "LSH/source/IN",
-        payload: { p: LshProtocol.PING },
-      });
     } finally {
       await coordinator.stop();
       jest.useRealTimers();

@@ -1,6 +1,5 @@
 import type { ErrorObject, ValidateFunction } from "ajv";
 import { LshLogicService } from "../../LshLogicService";
-import { createAppValidators } from "../../schemas";
 import { LSH_WIRE_PROTOCOL_MAJOR, LshProtocol, Output } from "../../types";
 import type {
   AlertPayload,
@@ -16,8 +15,6 @@ import type {
 
 export type ValidatorMock<T = unknown> = ValidateFunction<T> & jest.Mock;
 
-const validateSystemConfig = createAppValidators().validateSystemConfig;
-
 export const createMockValidator = <T>(): ValidatorMock<T> => {
   const mockFn = jest.fn().mockReturnValue(true) as ValidatorMock<T>;
   mockFn.errors = null;
@@ -25,7 +22,6 @@ export const createMockValidator = <T>(): ValidatorMock<T> => {
 };
 
 export const createMockValidators = () => ({
-  validateSystemConfig,
   validateDeviceDetails: createMockValidator<DeviceDetailsPayload>(),
   validateActuatorStates: createMockValidator<DeviceActuatorsStatePayload>(),
   validateAnyEventsTopic: createMockValidator<AnyEventsTopicPayload>(),
@@ -188,7 +184,7 @@ export function getOutputMessages(
   if (!message) {
     throw new Error(`Expected output ${output} to contain at least one message.`);
   }
-  return (Array.isArray(message) ? message : [message]) as MqttMessage[];
+  return Array.isArray(message) ? message : [message];
 }
 
 export function getSingleOutputMessage<TPayload = unknown>(

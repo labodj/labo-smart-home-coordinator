@@ -10,18 +10,23 @@ import {
   LshProtocol,
 } from "../types";
 
-import { spec, type ProtocolSpec } from "./helpers/protocolSpec";
+type ProtocolSpec = {
+  meta: { specRevision: number; wireProtocolMajor: number };
+  keys: Record<string, string>;
+  commands: Array<{ name: string; value: number }>;
+  clickTypes: Array<{ tsName: string; value: number }>;
+};
 
 type GoldenPayloads = {
   wireVectors: Record<string, { payload: Record<string, unknown>; msgpack: string }>;
   payloads: Record<string, Record<string, unknown>>;
 };
 
-const GOLDEN_PATH = resolve(
-  __dirname,
-  "../../vendor/lsh-protocol/shared/lsh_protocol_golden_payloads.json",
-);
-const golden = JSON.parse(readFileSync(GOLDEN_PATH, "utf8")) as GoldenPayloads;
+const shared = resolve(__dirname, "../../vendor/lsh-protocol/shared");
+const spec = JSON.parse(readFileSync(resolve(shared, "lsh_protocol.json"), "utf8")) as ProtocolSpec;
+const golden = JSON.parse(
+  readFileSync(resolve(shared, "lsh_protocol_golden_payloads.json"), "utf8"),
+) as GoldenPayloads;
 
 describe("vendored v3 wire vectors", () => {
   const { wireVectors } = golden;
@@ -33,9 +38,6 @@ describe("vendored v3 wire vectors", () => {
     expect(codec.decode(JSON.stringify(v.payload), "json")).toEqual(v.payload);
   });
 });
-
-const tsCommandName = (command: ProtocolSpec["commands"][number]): string =>
-  command.tsName ?? command.name;
 
 describe("LSH protocol contract", () => {
   it("keeps generated TypeScript constants aligned with the shared spec", () => {
@@ -53,29 +55,15 @@ describe("LSH protocol contract", () => {
       TYPE: spec.keys.KEY_TYPE,
     });
 
-    for (const command of spec.commands) {
-      expect(LshProtocol[tsCommandName(command) as keyof typeof LshProtocol]).toBe(command.value);
-    }
-
-    const renamedCommands = spec.commands.filter(
-      (command) => command.tsName && command.tsName !== command.name,
-    );
-    for (const command of renamedCommands) {
-      expect((LshProtocol as Record<string, unknown>)[command.name]).toBeUndefined();
+    const names = Object.keys(LshProtocol).filter((key) => Number.isNaN(Number(key)));
+    expect(names.sort()).toEqual(spec.commands.map(({ name }) => name).sort());
+    for (const { name, value } of spec.commands) {
+      expect(LshProtocol[name as keyof typeof LshProtocol]).toBe(value);
+      expect(LshProtocol[value]).toBe(name);
     }
 
     for (const clickType of spec.clickTypes) {
       expect(ClickType[clickType.tsName as keyof typeof ClickType]).toBe(clickType.value);
-    }
-
-    for (const [alias, target] of Object.entries(spec.tsAliases ?? {})) {
-      expect(LshProtocol[alias as keyof typeof LshProtocol]).toBe(
-        LshProtocol[
-          tsCommandName(
-            spec.commands.find((command) => command.name === target)!,
-          ) as keyof typeof LshProtocol
-        ],
-      );
     }
   });
 

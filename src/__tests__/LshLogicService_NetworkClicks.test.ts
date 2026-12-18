@@ -1,6 +1,6 @@
 import { ClickTransactionManager } from "../ClickTransactionManager";
 import { ClickValidationError } from "../LshLogicService";
-import type { SystemConfig } from "../types";
+import type { ButtonAction, SystemConfig } from "../types";
 import { ClickType, LshProtocol, Output } from "../types";
 import type { ServiceHarness } from "./helpers/serviceTestUtils";
 import {
@@ -20,14 +20,14 @@ const defaultClickSystemConfig: SystemConfig = {
       longClickButtons: [
         {
           id: 1,
-          actors: [{ name: "actor1", allActuators: true, actuators: [] }],
+          actors: [{ name: "actor1", actuators: "all" }],
           otherActors: [],
         },
       ],
       superLongClickButtons: [
         {
           id: 1,
-          actors: [{ name: "actor1", allActuators: true, actuators: [] }],
+          actors: [{ name: "actor1", actuators: "all" }],
           otherActors: [],
         },
       ],
@@ -119,6 +119,85 @@ describe("LshLogicService - Network Click Logic", () => {
         .payload.p,
     ).toBe(LshProtocol.NETWORK_CLICK_ACK);
     expect(service.getDeviceRegistry().actor1.actuatorStates).toEqual([true]);
+  });
+
+  it.each(["lost", "disconnected", "serial", "desync"])(
+    "preserves unrelated relays after a %s interruption",
+    (cause) => {
+      const room = createClickHarness({
+        devices: [
+          {
+            name: "hall",
+            longClickButtons: [{ id: 1, actors: [{ name: "hall", actuators: [1, 2] }] }],
+          },
+        ],
+      });
+      room.setDeviceOnline("hall", { a: [1, 2, 3], b: [1] });
+      if (cause === "serial" || cause === "desync") {
+        room.sendBridge("hall", {
+          event: "service_ping_reply",
+          controller_connected: cause === "desync",
+          runtime_synchronized: false,
+        });
+      } else {
+        room.sendHomieState("hall", cause);
+        const ready = room.sendHomieState("hall", "ready");
+        expect(getSingleOutputMessage(ready, Output.Lsh).payload).toEqual({
+          p: LshProtocol.REQUEST_STATE,
+        });
+      }
+
+      // Replaying the old all-off mask must not authorize a full-state write.
+      room.sendLshState("hall", [0], { retained: true });
+      expect(room.service.getDeviceRegistry().hall.lastStateTime).toBe(0);
+      const rejected = startClick(room.sendEvents, "hall");
+      expect(getSingleOutputMessage<{ p: number }>(rejected, Output.Lsh).payload.p).toBe(
+        LshProtocol.FAILOVER_CLICK,
+      );
+      expect(confirmClick(room.sendEvents, "hall").messages[Output.Lsh]).toBeUndefined();
+
+      room.sendLshState("hall", [4]);
+      startClick(room.sendEvents, "hall", ClickType.Long, 1, 2);
+      const result = confirmClick(room.sendEvents, "hall", ClickType.Long, 1, 2);
+      expect(getSingleOutputMessage(result, Output.Lsh).payload).toEqual({
+        p: LshProtocol.SET_STATE,
+        s: [7],
+      });
+    },
+  );
+
+  it("keeps local commands when one external reader throws after the ACK", () => {
+    const room = createClickHarness({
+      devices: [
+        {
+          name: "hall",
+          longClickButtons: [
+            {
+              id: 1,
+              actors: [{ name: "hall", actuators: [1] }],
+              otherActors: ["living room", "landing"],
+            },
+          ],
+        },
+      ],
+    });
+    room.setDeviceOnline("hall");
+    room.contextReader.get
+      .mockImplementationOnce(() => {
+        throw new Error("unavailable context store");
+      })
+      .mockReturnValue(false);
+    startClick(room.sendEvents, "hall");
+    const result = confirmClick(room.sendEvents, "hall");
+    expect(result.errors).toEqual([]);
+    expect(result.warnings.join(" ")).toContain("living room");
+    expect(room.contextReader.get).toHaveBeenCalledTimes(2);
+    expect(getSingleOutputMessage(result, Output.Lsh).payload).toEqual({
+      p: LshProtocol.SET_SINGLE_ACTUATOR,
+      i: 1,
+      s: 1,
+    });
+    expect(getOtherActorsPayload(result).stateToSet).toBe(true);
   });
 
   it("should handle the 3-way click handshake", () => {
@@ -243,7 +322,7 @@ describe("LshLogicService - Network Click Logic", () => {
           longClickButtons: [
             {
               id: 1,
-              actors: [{ name: "actor1", allActuators: false, actuators: [1, 3] }],
+              actors: [{ name: "actor1", actuators: [1, 3] }],
               otherActors: [],
             },
           ],
@@ -275,7 +354,7 @@ describe("LshLogicService - Network Click Logic", () => {
           longClickButtons: [
             {
               id: 1,
-              actors: [{ name: "actor1", allActuators: false, actuators: [2] }],
+              actors: [{ name: "actor1", actuators: [2] }],
               otherActors: [],
             },
           ],
@@ -315,7 +394,7 @@ describe("LshLogicService - Network Click Logic", () => {
     expect(actorState.actuatorStates[8]).toBe(true);
   });
 
-  it("should include other actors in click execution results", () => {
+  it("keeps the configured targets independent of earlier click results", () => {
     const systemConfig: SystemConfig = {
       devices: [
         {
@@ -330,9 +409,12 @@ describe("LshLogicService - Network Click Logic", () => {
     contextReader.get.mockReturnValue(false);
 
     startClick(sendEvents, "sender-other");
-    const result = confirmClick(sendEvents, "sender-other");
+    const first = getOtherActorsPayload(confirmClick(sendEvents, "sender-other"));
+    first.otherActors[0] = "different-light";
 
-    expect(getOtherActorsPayload(result)).toEqual({
+    startClick(sendEvents, "sender-other", ClickType.Long, 1, 2);
+    const second = confirmClick(sendEvents, "sender-other", ClickType.Long, 1, 2);
+    expect(getOtherActorsPayload(second)).toEqual({
       otherActors: ["zigbee-bulb"],
       stateToSet: true,
     });
@@ -372,7 +454,7 @@ describe("LshLogicService - Network Click Logic", () => {
           longClickButtons: [
             {
               id: 1,
-              actors: [{ name: "actor1", allActuators: true, actuators: [] }],
+              actors: [{ name: "actor1", actuators: "all" }],
               otherActors: [],
             },
           ],
@@ -414,7 +496,7 @@ describe("LshLogicService - Network Click Logic", () => {
                 longClickButtons: [
                   {
                     id: 1,
-                    actors: [{ name: "offline-act", allActuators: true, actuators: [] }],
+                    actors: [{ name: "offline-act", actuators: "all" }],
                     otherActors: [],
                   },
                 ],
@@ -512,7 +594,7 @@ describe("LshLogicService - Network Click Logic", () => {
                 longClickButtons: [
                   {
                     id: 1,
-                    actors: [{ name: "actor1", allActuators: true, actuators: [] }],
+                    actors: [{ name: "actor1", actuators: "all" }],
                     otherActors: [],
                   },
                 ],
@@ -536,7 +618,7 @@ describe("LshLogicService - Network Click Logic", () => {
                 longClickButtons: [
                   {
                     id: 1,
-                    actors: [{ name: "actor1", allActuators: true, actuators: [] }],
+                    actors: [{ name: "actor1", actuators: "all" }],
                     otherActors: [],
                   },
                 ],
@@ -559,7 +641,7 @@ describe("LshLogicService - Network Click Logic", () => {
                 longClickButtons: [
                   {
                     id: 1,
-                    actors: [{ name: "actor1", allActuators: false, actuators: [99] }],
+                    actors: [{ name: "actor1", actuators: [99] }],
                     otherActors: [],
                   },
                 ],
@@ -748,7 +830,7 @@ describe("LshLogicService - Network Click Logic", () => {
             superLongClickButtons: [
               {
                 id: 1,
-                actors: [{ name: "actor1", allActuators: false, actuators: [1, 2] }],
+                actors: [{ name: "actor1", actuators: [1, 2] }],
                 otherActors: [],
               },
             ],
@@ -814,7 +896,7 @@ describe("LshLogicService - Network Click Logic", () => {
       for (const { reason, setup } of cases) {
         const button = {
           id: 1,
-          actors: [{ name: "actor1", allActuators: false, actuators: [1] }],
+          actors: [{ name: "actor1", actuators: [1] }],
         };
         const harness = createClickHarness({
           devices: [
@@ -855,11 +937,11 @@ describe("LshLogicService - Network Click Logic", () => {
   it.each([ClickType.Long, ClickType.SuperLong])(
     "should execute only surviving targets without letting offline state affect the toggle (click type %s)",
     (clickType) => {
-      const button = {
+      const button: ButtonAction = {
         id: 1,
         actors: [
-          { name: "actor1", allActuators: true, actuators: [] },
-          { name: "actor2", allActuators: true, actuators: [] },
+          { name: "actor1", actuators: "all" },
+          { name: "actor2", actuators: "all" },
         ],
         otherActors: ["external-light"],
       };

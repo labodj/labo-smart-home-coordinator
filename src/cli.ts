@@ -528,9 +528,9 @@ const readStack = async (
     schema?: string;
     coordinator?: { options?: StackOptions; systemConfig?: SystemConfig };
   } | null;
-  if (document?.schema !== "lsh-stack-config/v2") {
+  if (document?.schema !== "lsh-stack-config/v3") {
     throw new Error(
-      "Expected an lsh-stack-config/v2 deployment. Use --config for a standalone file.",
+      "Expected an lsh-stack-config/v3 deployment. Use --config for a standalone file.",
     );
   }
   const { options, systemConfig } = document.coordinator ?? {};
@@ -661,9 +661,7 @@ export const runDemo = async (): Promise<string> => {
       devices: [
         {
           name: "hall",
-          longClickButtons: [
-            { id: 1, actors: [{ name: "kitchen", allActuators: true, actuators: [] }] },
-          ],
+          longClickButtons: [{ id: 1, actors: [{ name: "kitchen", actuators: "all" }] }],
         },
         { name: "kitchen" },
       ],

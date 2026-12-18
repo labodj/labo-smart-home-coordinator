@@ -26,7 +26,7 @@ import type {
   ServiceResult,
   SystemConfig,
 } from "./types";
-import { sleep } from "./utils";
+import { sleep, toMilliseconds } from "./utils";
 
 export type CoordinatorStatus =
   "stopped" | "starting" | "ready" | "warming_up" | "config_error" | "closing";
@@ -303,11 +303,11 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
       if (log) {
         this.log(log);
       }
-    }, this.options.clickCleanupInterval * 1000);
+    }, toMilliseconds(this.options.clickCleanupInterval));
 
     this.watchdogInterval = setInterval(() => {
       void this.runWatchdogCycle();
-    }, this.options.watchdogInterval * 1000);
+    }, toMilliseconds(this.options.watchdogInterval));
   }
 
   private clearTimers(): void {
@@ -563,6 +563,8 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
   }
 
   private getPayloadProtocol(topic: string): "json" | "msgpack" | "text" {
+    // The logical channels can share a prefix. Homie lifecycle is always UTF-8.
+    if (topic.endsWith("/$state")) return "text";
     return topic.startsWith(this.options.lshBasePath) ? this.options.protocol : "text";
   }
 
@@ -643,8 +645,8 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
   }
 
   private scheduleInitialVerification(): void {
-    const initialStateTimeoutMs = this.options.initialStateTimeout * 1000;
-    const pingTimeoutMs = this.options.pingTimeout * 1000;
+    const initialStateTimeoutMs = toMilliseconds(this.options.initialStateTimeout);
+    const pingTimeoutMs = toMilliseconds(this.options.pingTimeout);
     const totalWarmupTimeMs = STARTUP_BOOT_DELAY_MS + initialStateTimeoutMs + pingTimeoutMs;
 
     this.log(`Starting warm-up for up to ${this.formatDurationSeconds(totalWarmupTimeMs)}s.`);
@@ -700,7 +702,7 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
     this.clearRuntimeRecoveryTimer();
     this.runtimeRecoveryQueuedAfterStartup = false;
     this.runtimeRecoveryTimer = setTimeout(() => {
-      void this.runRuntimeRecoverySequence(this.options.initialStateTimeout * 1000);
+      void this.runRuntimeRecoverySequence(toMilliseconds(this.options.initialStateTimeout));
     }, STARTUP_BOOT_DELAY_MS);
   }
 
@@ -778,7 +780,7 @@ export class LaboSmartHomeCoordinator extends EventEmitter {
       return;
     }
 
-    const nextDeadline = now + this.options.pingTimeout * 1000;
+    const nextDeadline = now + toMilliseconds(this.options.pingTimeout);
     if (this.warmupDeadlineAt !== null && this.warmupDeadlineAt >= nextDeadline) {
       return;
     }

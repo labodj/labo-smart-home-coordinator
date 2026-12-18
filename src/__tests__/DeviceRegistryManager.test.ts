@@ -325,7 +325,7 @@ describe("DeviceRegistryManager", () => {
 
     it("should return true when less than 50% of actuators are on", () => {
       manager.registerActuatorStates("light-group", [true, false, false, false]);
-      const actors: Actor[] = [{ name: "light-group", allActuators: true, actuators: [] }];
+      const actors: Actor[] = [{ name: "light-group", actuators: "all" }];
       const result = manager.getSmartToggleState(actors, []);
       expect(result.stateToSet).toBe(true);
       expect(result.active).toBe(1);
@@ -334,7 +334,7 @@ describe("DeviceRegistryManager", () => {
 
     it("should return false when 50% or more actuators are on", () => {
       manager.registerActuatorStates("light-group", [true, true, false, false]);
-      const actors: Actor[] = [{ name: "light-group", allActuators: true, actuators: [] }];
+      const actors: Actor[] = [{ name: "light-group", actuators: "all" }];
       const result = manager.getSmartToggleState(actors, []);
       expect(result.stateToSet).toBe(false);
     });
@@ -342,7 +342,7 @@ describe("DeviceRegistryManager", () => {
     it("should correctly calculate state for a specific subset of actuators", () => {
       manager.registerActuatorStates("light-group", [true, false, true, false]); // L1 and L3 are ON
       // Target only L1 and L2. One is on, one is off. 1/2 = 50%, so turn OFF.
-      const actors: Actor[] = [{ name: "light-group", allActuators: false, actuators: [1, 2] }];
+      const actors: Actor[] = [{ name: "light-group", actuators: [1, 2] }];
       const result = manager.getSmartToggleState(actors, []);
       expect(result.stateToSet).toBe(false);
       expect(result.active).toBe(1);
@@ -357,7 +357,7 @@ describe("DeviceRegistryManager", () => {
         .mockReturnValueOnce(true) // external-on is ON
         .mockReturnValueOnce(false); // external-off is OFF
 
-      const actors: Actor[] = [{ name: "light-group", allActuators: true, actuators: [] }];
+      const actors: Actor[] = [{ name: "light-group", actuators: "all" }];
       const otherActors = ["external-on", "external-off"];
       const result = manager.getSmartToggleState(actors, otherActors);
 
@@ -386,7 +386,7 @@ describe("DeviceRegistryManager", () => {
 
     it("should ignore LSH actuators with undefined indexes", () => {
       manager.registerActuatorStates("light-group", [true, true, true, true]);
-      const actors: Actor[] = [{ name: "light-group", allActuators: false, actuators: [1, 999] }];
+      const actors: Actor[] = [{ name: "light-group", actuators: [1, 999] }];
       const result = manager.getSmartToggleState(actors, []);
 
       // Should only count L1 which is on. Total is 1. Active is 1. 1/1 > 50% -> turn OFF.
@@ -406,8 +406,8 @@ describe("DeviceRegistryManager", () => {
       });
 
       const actors: Actor[] = [
-        { name: "light-group", allActuators: true, actuators: [] },
-        { name: "snapshot-only", allActuators: true, actuators: [] },
+        { name: "light-group", actuators: "all" },
+        { name: "snapshot-only", actuators: "all" },
       ];
       const result = manager.getSmartToggleState(actors, []);
 
@@ -419,22 +419,8 @@ describe("DeviceRegistryManager", () => {
       );
     });
 
-    it("should count duplicate actors on the same device only once", () => {
-      manager.registerActuatorStates("light-group", [true, false, false, false]);
-      const actors: Actor[] = [
-        { name: "light-group", allActuators: false, actuators: [1, 2] },
-        { name: "light-group", allActuators: false, actuators: [2, 3] },
-      ];
-
-      const result = manager.getSmartToggleState(actors, []);
-
-      expect(result.stateToSet).toBe(true);
-      expect(result.total).toBe(3);
-      expect(result.active).toBe(1);
-    });
-
     it("should return false with a warning if no valid actuators are found at all", () => {
-      const actors: Actor[] = [{ name: "non-existent-device", allActuators: true, actuators: [] }];
+      const actors: Actor[] = [{ name: "non-existent-device", actuators: "all" }];
       const result = manager.getSmartToggleState(actors, []);
       expect(result.stateToSet).toBe(false);
       expect(result.total).toBe(0);

@@ -1,4 +1,4 @@
-import { createAppValidators, validateSystemConfigOrThrow } from "../schemas";
+import { createAppValidators, validateSystemConfig, validateSystemConfigOrThrow } from "../schemas";
 import { ClickType, LSH_WIRE_PROTOCOL_MAJOR, LshProtocol } from "../types";
 
 describe("schemas", () => {
@@ -39,26 +39,26 @@ describe("schemas", () => {
   it("rejects duplicate identifiers across config and details payloads", () => {
     const duplicateCases = [
       () =>
-        validators.validateSystemConfig({
+        validateSystemConfig({
           devices: [{ name: "c1" }, { name: "c1" }],
         }),
       () =>
-        validators.validateSystemConfig({
+        validateSystemConfig({
           devices: [{ name: "Foo" }, { name: "foo" }],
         }),
       () =>
-        validators.validateSystemConfig({
+        validateSystemConfig({
           devices: [
             {
               name: "c1",
               longClickButtons: [
                 {
                   id: 1,
-                  actors: [{ name: "actor-1", allActuators: true, actuators: [] }],
+                  actors: [{ name: "actor-1", actuators: "all" }],
                 },
                 {
                   id: 1,
-                  actors: [{ name: "actor-2", allActuators: true, actuators: [] }],
+                  actors: [{ name: "actor-2", actuators: "all" }],
                 },
               ],
             },
@@ -67,7 +67,7 @@ describe("schemas", () => {
           ],
         }),
       () =>
-        validators.validateSystemConfig({
+        validateSystemConfig({
           devices: [
             {
               name: "c1",
@@ -75,8 +75,8 @@ describe("schemas", () => {
                 {
                   id: 1,
                   actors: [
-                    { name: "actor-1", allActuators: false, actuators: [1] },
-                    { name: "actor-1", allActuators: true, actuators: [] },
+                    { name: "actor-1", actuators: [1] },
+                    { name: "actor-1", actuators: "all" },
                   ],
                   otherActors: [],
                 },
@@ -144,14 +144,14 @@ describe("schemas", () => {
   });
 
   it("rejects zero-valued IDs in configs and protocol payloads", () => {
-    const configValid = validators.validateSystemConfig({
+    const configValid = validateSystemConfig({
       devices: [
         {
           name: "c1",
           longClickButtons: [
             {
               id: 0,
-              actors: [{ name: "actor-1", allActuators: true, actuators: [] }],
+              actors: [{ name: "actor-1", actuators: "all" }],
             },
           ],
         },
@@ -228,7 +228,7 @@ describe("schemas", () => {
 
   it("rejects non-array containers for click button configuration", () => {
     expect(
-      validators.validateSystemConfig({
+      validateSystemConfig({
         devices: [
           {
             name: "c1",
@@ -241,10 +241,10 @@ describe("schemas", () => {
 
   it("rejects device names that are not valid MQTT topic segments", () => {
     const invalidNames = ["bad/name", "bad+name", "bad#name", "bad name", "bad_name", "Bad"];
-    expect(validators.validateSystemConfig({ devices: [{ name: "-hall--lights-" }] })).toBe(true);
+    expect(validateSystemConfig({ devices: [{ name: "-hall--lights-" }] })).toBe(true);
 
     for (const name of invalidNames) {
-      const isValid = validators.validateSystemConfig({
+      const isValid = validateSystemConfig({
         devices: [{ name }],
       });
 
@@ -253,14 +253,14 @@ describe("schemas", () => {
   });
 
   it("accepts button actions that omit otherActors when LSH actors are present", () => {
-    const isValid = validators.validateSystemConfig({
+    const isValid = validateSystemConfig({
       devices: [
         {
           name: "c1",
           longClickButtons: [
             {
               id: 1,
-              actors: [{ name: "actor-1", allActuators: true, actuators: [] }],
+              actors: [{ name: "actor-1", actuators: "all" }],
             },
           ],
         },
@@ -272,7 +272,7 @@ describe("schemas", () => {
   });
 
   it("rejects button actions with no targets at all", () => {
-    const isValid = validators.validateSystemConfig({
+    const isValid = validateSystemConfig({
       devices: [
         {
           name: "c1",
@@ -285,28 +285,28 @@ describe("schemas", () => {
   });
 
   it("rejects actor references that do not match configured devices exactly", () => {
-    const unknownActorValid = validators.validateSystemConfig({
+    const unknownActorValid = validateSystemConfig({
       devices: [
         {
           name: "sender",
           longClickButtons: [
             {
               id: 1,
-              actors: [{ name: "ghost", allActuators: true, actuators: [] }],
+              actors: [{ name: "ghost", actuators: "all" }],
             },
           ],
         },
       ],
     });
 
-    const wrongCaseActorValid = validators.validateSystemConfig({
+    const wrongCaseActorValid = validateSystemConfig({
       devices: [
         {
           name: "sender",
           longClickButtons: [
             {
               id: 1,
-              actors: [{ name: "Actor-1", allActuators: true, actuators: [] }],
+              actors: [{ name: "Actor-1", actuators: "all" }],
             },
           ],
         },
@@ -318,75 +318,26 @@ describe("schemas", () => {
     expect(wrongCaseActorValid).toBe(false);
   });
 
-  it("enforces exact actuator targeting semantics for actors", () => {
-    const missingActuatorListValid = validators.validateSystemConfig({
-      devices: [
-        {
-          name: "sender",
-          longClickButtons: [
-            {
-              id: 1,
-              actors: [{ name: "actor-1", allActuators: false }],
-            },
-          ],
-        },
-        { name: "actor-1" },
-      ],
-    });
-
-    const duplicateActuatorsValid = validators.validateSystemConfig({
-      devices: [
-        {
-          name: "sender",
-          longClickButtons: [
-            {
-              id: 1,
-              actors: [{ name: "actor-1", allActuators: false, actuators: [1, 1] }],
-            },
-          ],
-        },
-        { name: "actor-1" },
-      ],
-    });
-
-    const allActuatorsWithListValid = validators.validateSystemConfig({
-      devices: [
-        {
-          name: "sender",
-          longClickButtons: [
-            {
-              id: 1,
-              actors: [{ name: "actor-1", allActuators: true, actuators: [1] }],
-            },
-          ],
-        },
-        { name: "actor-1" },
-      ],
-    });
-
-    const explicitSingleActuatorValid = validators.validateSystemConfig({
-      devices: [
-        {
-          name: "sender",
-          longClickButtons: [
-            {
-              id: 1,
-              actors: [{ name: "actor-1", allActuators: false, actuators: [1] }],
-            },
-          ],
-        },
-        { name: "actor-1" },
-      ],
-    });
-
-    expect(missingActuatorListValid).toBe(false);
-    expect(duplicateActuatorsValid).toBe(false);
-    expect(allActuatorsWithListValid).toBe(false);
-    expect(explicitSingleActuatorValid).toBe(true);
+  it.each([
+    [{}, false],
+    [{ actuators: [] }, false],
+    [{ actuators: [1, 1] }, false],
+    [{ actuators: ["1"] }, false],
+    [{ actuators: [256] }, false],
+    [{ actuators: "all", allActuators: true }, false],
+    [{ actuators: "all" }, true],
+    [{ actuators: [1, 255] }, true],
+  ] as const)("validates explicit relay selection %j", (selection, expected) => {
+    const button = { id: 1, actors: [{ name: "target", ...selection }] };
+    expect(
+      validateSystemConfig({
+        devices: [{ name: "sender", longClickButtons: [button] }, { name: "target" }],
+      }),
+    ).toBe(expected);
   });
 
   it("rejects obsolete Home Assistant discovery overrides in system config", () => {
-    const isValid = validators.validateSystemConfig({
+    const isValid = validateSystemConfig({
       devices: [
         {
           name: "c1",

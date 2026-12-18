@@ -114,7 +114,9 @@ describe("standalone coordinator configuration helpers", () => {
     const maxSeconds = 2_147_483.647;
     const valid = {
       watchdogInterval: maxSeconds,
-      pingTimeout: 0.001,
+      // These durations plus the 500 ms boot delay exactly fill the timer.
+      initialStateTimeout: 2_101_127.055,
+      pingTimeout: 46_356.092,
       interrogateThreshold: 3_000_000,
     };
     expect(normalizeCoordinatorOptions(valid)).toMatchObject(valid);

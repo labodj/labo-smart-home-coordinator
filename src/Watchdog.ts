@@ -5,6 +5,7 @@
  * making it highly testable.
  */
 import type { DeviceState } from "./types";
+import { toMilliseconds } from "./utils";
 
 /**
  * Defines the possible outcomes of a watchdog health check for a single device.
@@ -50,8 +51,8 @@ export class Watchdog {
    * @param pingTimeoutSec - Seconds to wait for a ping response before marking a device as stale.
    */
   constructor(interrogateThresholdSec: number, pingTimeoutSec: number) {
-    this.interrogateThresholdMs = interrogateThresholdSec * 1000;
-    this.pingTimeoutMs = pingTimeoutSec * 1000;
+    this.interrogateThresholdMs = toMilliseconds(interrogateThresholdSec);
+    this.pingTimeoutMs = toMilliseconds(pingTimeoutSec);
   }
 
   /**

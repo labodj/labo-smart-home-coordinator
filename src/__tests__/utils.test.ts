@@ -1,8 +1,7 @@
 /**
  * @file Unit tests for the utility functions.
  */
-import type { Actor } from "../types";
-import { formatAlertMessage, areSameArray, normalizeActors } from "../utils";
+import { formatAlertMessage, areSameArray } from "../utils";
 
 describe("formatAlertMessage", () => {
   it("should format the base alert templates for unhealthy and healthy devices", () => {
@@ -71,32 +70,5 @@ describe("areSameArray", () => {
     expect(areSameArray([true, false], [true, false])).toBe(true);
     expect(areSameArray([1, 2, 3], [1, 2])).toBe(false);
     expect(areSameArray([1, 2, 3], [3, 2, 1])).toBe(false);
-  });
-});
-
-describe("normalizeActors", () => {
-  it("merges duplicate subsets targeting the same device", () => {
-    const actors: Actor[] = [
-      { name: "actor-1", allActuators: false, actuators: [1, 2] },
-      { name: "actor-1", allActuators: false, actuators: [2, 3] },
-      { name: "actor-2", allActuators: false, actuators: [7] },
-    ];
-
-    expect(normalizeActors(actors)).toEqual([
-      { name: "actor-1", allActuators: false, actuators: [1, 2, 3] },
-      { name: "actor-2", allActuators: false, actuators: [7] },
-    ]);
-  });
-
-  it("lets allActuators dominate any partial subsets for the same device", () => {
-    const actors: Actor[] = [
-      { name: "actor-1", allActuators: false, actuators: [2] },
-      { name: "actor-1", allActuators: true, actuators: [] },
-      { name: "actor-1", allActuators: false, actuators: [3] },
-    ];
-
-    expect(normalizeActors(actors)).toEqual([
-      { name: "actor-1", allActuators: true, actuators: [] },
-    ]);
   });
 });

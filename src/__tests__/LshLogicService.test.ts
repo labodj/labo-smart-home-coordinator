@@ -1,6 +1,6 @@
 import { LshLogicService } from "../LshLogicService";
 import { createAppValidators } from "../schemas";
-import { LSH_WIRE_PROTOCOL_MAJOR, LshProtocol, Output } from "../types";
+import { LSH_WIRE_PROTOCOL_MAJOR, LshProtocol, Output, type SystemConfig } from "../types";
 import type { ServiceHarness } from "./helpers/serviceTestUtils";
 import {
   createAjvError,
@@ -10,6 +10,7 @@ import {
   createSystemConfig,
   defaultServiceConfig,
   getOutputMessages,
+  getSingleOutputMessage,
 } from "./helpers/serviceTestUtils";
 
 describe("LshLogicService - Core & Config", () => {
@@ -86,6 +87,19 @@ describe("LshLogicService - Core & Config", () => {
       expect(service.getDeviceRegistry()[""]).toBeUndefined();
     });
 
+    it("uses the same normalized topics for subscriptions, routing and BOOT", () => {
+      const { service: direct } = createLoadedServiceHarness({
+        config: { homieBasePath: " homie/5/ ", lshBasePath: " LSH/ ", serviceTopic: " LSH/srv " },
+      });
+      direct.processMessage("homie/5/actor1/$state", "ready");
+      direct.processMessage("LSH/actor1/events", { p: LshProtocol.PING });
+      expect(direct.getDeviceRegistry().actor1).toMatchObject({
+        lastHomieState: "ready",
+        connected: true,
+      });
+      expect(getSingleOutputMessage(direct.getStartupCommands(), Output.Lsh).topic).toBe("LSH/srv");
+    });
+
     it.each(["homie/5/", "homie/5/local/"])(
       "routes local messages under the Homie root %s",
       (lshBasePath) => {
@@ -135,9 +149,7 @@ describe("LshLogicService - Core & Config", () => {
         [
           {
             name: "sender",
-            longClickButtons: [
-              { id: 1, actors: [{ name: "missing", allActuators: true, actuators: [] }] },
-            ],
+            longClickButtons: [{ id: 1, actors: [{ name: "missing", actuators: "all" as const }] }],
           },
         ],
       ]) {
@@ -146,15 +158,44 @@ describe("LshLogicService - Core & Config", () => {
       }
     });
 
+    it("enforces device and relay uniqueness with custom wire validators", () => {
+      const permissive = { ...validators, validateSystemConfig: () => true };
+      const direct = new LshLogicService(
+        defaultServiceConfig,
+        { get: () => undefined },
+        permissive,
+      );
+      const original = createSystemConfig("sender", "target");
+      direct.updateSystemConfig(original);
+      for (const actors of [
+        [{ name: "target" }],
+        [{ name: "target", actuators: [] }],
+        [{ name: "target", actuators: [1, 1] }],
+        [
+          { name: "target", actuators: [1] },
+          { name: "target", actuators: "all" },
+        ],
+        [{ name: "target", actuators: "all", allActuators: true }],
+      ]) {
+        const config = {
+          devices: [{ name: "sender", longClickButtons: [{ id: 1, actors }] }, { name: "target" }],
+        };
+        expect(() => direct.updateSystemConfig(config as SystemConfig)).toThrow(
+          /Invalid coordinator config/,
+        );
+        expect(direct.getSystemConfig()).toEqual(original);
+      }
+    });
+
     it("should discard pending click transactions whenever the config is reloaded", () => {
-      const initialConfig = {
+      const initialConfig: SystemConfig = {
         devices: [
           {
             name: "device-sender",
             longClickButtons: [
               {
                 id: 1,
-                actors: [{ name: "actor1", allActuators: true, actuators: [] }],
+                actors: [{ name: "actor1", actuators: "all" }],
                 otherActors: [],
               },
             ],

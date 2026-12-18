@@ -1,5 +1,4 @@
 import { ClickType, type Actor, type DeviceEntry, type DeviceState } from "./types";
-import { normalizeActors } from "./utils";
 
 /** The failover scope determines which negative acknowledgement reaches the sender. */
 export class ClickValidationError extends Error {
@@ -23,12 +22,8 @@ export function selectClickActors(
   if (!buttonConfig)
     throw new ClickValidationError("No action configured for this button.", "click");
 
-  const normalizedActors = normalizeActors(buttonConfig.actors ?? []);
-  const { otherActors = [] } = buttonConfig;
-  if (normalizedActors.length === 0 && otherActors.length === 0)
-    throw new ClickValidationError("Action configured with no targets.", "click");
-
-  return { actors: normalizedActors, otherActors };
+  const { actors = [], otherActors = [] } = buttonConfig;
+  return { actors, otherActors };
 }
 
 // Recheck on confirmation. Device state may change after the initial ACK.
@@ -76,7 +71,7 @@ export function validateClickActor(
   // Keep distributed click handling intentionally simple: if the action needs
   // an authoritative local state snapshot, reject it before sending ACK rather
   // than trying to recover mid-transaction.
-  if ((clickType === ClickType.Long || !actor.allActuators) && device.lastStateTime === 0) {
+  if ((clickType === ClickType.Long || actor.actuators !== "all") && device.lastStateTime === 0) {
     throw new ClickValidationError(
       `Target actor '${actor.name}' has no authoritative actuator state yet.`,
       "click",
@@ -87,15 +82,8 @@ export function validateClickActor(
     throw new ClickValidationError(`Target actor '${actor.name}' has no actuators.`, "click");
   }
 
-  if (actor.allActuators) {
+  if (actor.actuators === "all") {
     return;
-  }
-
-  if (actor.actuators.length === 0) {
-    throw new ClickValidationError(
-      `Target actor '${actor.name}' has no actuator IDs configured.`,
-      "click",
-    );
   }
 
   const invalidActuatorIds = actor.actuators.filter(

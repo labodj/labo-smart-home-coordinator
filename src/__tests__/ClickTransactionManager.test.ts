@@ -29,7 +29,7 @@ describe("ClickTransactionManager", () => {
   });
 
   it("should consume a pending transaction and return its details", () => {
-    const actors: Actor[] = [{ name: "actor1", allActuators: true, actuators: [] }];
+    const actors: Actor[] = [{ name: "actor1", actuators: "all" }];
     manager.startTransaction("slot1", "key1", actors, ["other1"]);
 
     const consumed = manager.consumeTransaction("key1");
@@ -93,12 +93,7 @@ describe("ClickTransactionManager", () => {
 
   it("invalidates only pending clicks involving the incompatible device", () => {
     manager.startTransaction("a.1.1", "source", [], []);
-    manager.startTransaction(
-      "b.1.1",
-      "target",
-      [{ name: "a", allActuators: true, actuators: [] }],
-      [],
-    );
+    manager.startTransaction("b.1.1", "target", [{ name: "a", actuators: "all" }], []);
     manager.startTransaction("aa.1.1", "unrelated", [], []);
     manager.clearDevice("a");
     expect(manager.consumeTransaction("source")).toBeNull();
@@ -114,12 +109,14 @@ describe("ClickTransactionManager", () => {
     expect(manager.consumeTransaction("key2")).not.toBeNull();
   });
 
-  it("should reject an expired transaction even before cleanup runs", () => {
-    manager.startTransaction("slot1", "key1", [], []);
-
-    jest.advanceTimersByTime((CLICK_TIMEOUT_SEC + 1) * 1000);
-
-    expect(manager.consumeTransaction("key1")).toBeNull();
+  it("accepts a confirmation at the exact millisecond deadline and rejects the next tick", () => {
+    manager = new ClickTransactionManager(1.001);
+    manager.startTransaction("first", "on-time", [], ["desk"]);
+    manager.startTransaction("second", "late", [], ["hall"]);
+    jest.advanceTimersByTime(1001);
+    expect(manager.consumeTransaction("on-time")?.otherActors).toEqual(["desk"]);
+    jest.advanceTimersByTime(1);
+    expect(manager.consumeTransaction("late")).toBeNull();
     expect(manager.getPendingCount()).toBe(0);
   });
 });

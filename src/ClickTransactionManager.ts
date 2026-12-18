@@ -7,6 +7,7 @@
  * same logical button slot.
  */
 import type { PendingClickTransaction, Actor } from "./types";
+import { toMilliseconds } from "./utils";
 
 /**
  * Stores pending network-click transactions until they are confirmed or expire.
@@ -24,7 +25,7 @@ export class ClickTransactionManager {
    * @param clickTimeoutSec - The time in seconds before a pending click expires.
    */
   constructor(clickTimeoutSec: number) {
-    this.clickTimeoutMs = clickTimeoutSec * 1000;
+    this.clickTimeoutMs = toMilliseconds(clickTimeoutSec);
   }
 
   /**

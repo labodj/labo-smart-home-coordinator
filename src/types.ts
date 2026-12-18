@@ -94,22 +94,10 @@ export enum Output {
   OtherActors = 1,
   /** Output for system health alerts (e.g., for Telegram). */
   Alerts = 2,
-  /** Output for dynamic MQTT topic configuration messages. */
-  Configuration = 3,
-  /** Output for forwarding the original, unprocessed input message. */
-  Debug = 4,
 }
 
-type Batch<T> = T | T[];
-
-/** Subscription changes go to the MQTT input, independently of outbound messages. */
-export type OutputMessages = {
-  [Output.Lsh]?: Batch<MqttMessage>;
-  [Output.OtherActors]?: Batch<MqttMessage>;
-  [Output.Alerts]?: Batch<MqttMessage>;
-  [Output.Configuration]?: Batch<MqttSubscribeMsg | MqttUnsubscribeMsg>;
-  [Output.Debug]?: Batch<MqttMessage>;
-};
+/** The adapter manages subscriptions and debug events independently. */
+export type OutputMessages = Partial<Record<Output, MqttMessage | MqttMessage[]>>;
 
 /**
  * @internal
@@ -347,12 +335,12 @@ export interface FailoverClickPayload {
 
 /** Payload: Reboot. Sent to command the device to reboot. */
 export interface RebootPayload {
-  p: LshProtocol.REBOOT;
+  p: LshProtocol.SYSTEM_REBOOT;
 }
 
 /** Payload: Reset. Sent to command the device to perform a factory reset. */
 export interface ResetPayload {
-  p: LshProtocol.RESET;
+  p: LshProtocol.SYSTEM_RESET;
 }
 
 // --------------------------------------------------------------------------
@@ -364,10 +352,8 @@ export interface ResetPayload {
 export interface Actor {
   /** The name of the target device. */
   name: string;
-  /** If true, the action applies to all actuators on the target device. */
-  allActuators: boolean;
-  /** If `allActuators` is false, this specifies which actuator IDs to target. */
-  actuators: number[];
+  /** All outputs, or a non-empty list of distinct device-local actuator IDs. */
+  actuators: "all" | number[];
 }
 
 /** Defines an action triggered by a button press. */
@@ -483,11 +469,6 @@ export interface MqttSubscribeMsg {
   topic: string | string[] | Array<{ topic: string; qos: MqttQoS }>;
   action: "subscribe";
   qos: MqttQoS;
-}
-
-export interface MqttUnsubscribeMsg {
-  topic: boolean | string | string[];
-  action: "unsubscribe";
 }
 
 /**

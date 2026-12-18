@@ -14,7 +14,7 @@ import type {
   ActuatorIndexMap,
   HomieLifecycleState,
 } from "./types";
-import { areSameArray, normalizeActors } from "./utils";
+import { areSameArray } from "./utils";
 import type { WatchdogResult } from "./Watchdog";
 
 /**
@@ -37,6 +37,9 @@ export class DeviceRegistryManager {
    */
   private registrySnapshot: DeviceRegistrySnapshot = Object.freeze({});
   /** The prefix used to construct context keys for reading external device states. */
+  // Retained values can seed a fresh registry, never repair a known outage.
+  private readonly awaitingLiveState = new WeakSet<DeviceState>();
+
   private readonly otherDevicesPrefix: string;
   /** A reference to the context reader for fetching external states (e.g., from flow or global context). */
   private readonly otherActorsContext: ContextReader;
@@ -162,6 +165,13 @@ export class DeviceRegistryManager {
     this.registrySnapshot = Object.freeze({});
   }
 
+  private invalidateState(device: DeviceState): boolean {
+    const hadState = device.lastStateTime !== 0;
+    device.lastStateTime = 0;
+    this.awaitingLiveState.add(device);
+    return hadState;
+  }
+
   /** Forget data tied to a wire session while preserving bridge reachability. */
   public invalidateProtocolSnapshot(deviceName: string): boolean {
     const device = this.getDevice(deviceName);
@@ -248,6 +258,10 @@ export class DeviceRegistryManager {
 
     const configIsMissing = device.lastDetailsTime === 0;
 
+    if (!markSeen && this.awaitingLiveState.has(device)) {
+      return { isNew, changed: false, configIsMissing, registryChanged: false };
+    }
+
     if (!configIsMissing && device.actuatorsIDs.length !== newStates.length) {
       throw new Error(
         `State mismatch for ${deviceName}: expected ${device.actuatorsIDs.length} states, received ${newStates.length}.`,
@@ -266,7 +280,10 @@ export class DeviceRegistryManager {
     if (markSeen) {
       device.lastSeenTime = now;
     }
-    if (!configIsMissing) device.lastStateTime = now;
+    if (!configIsMissing) {
+      device.lastStateTime = now;
+      this.awaitingLiveState.delete(device);
+    }
     this._publishDeviceSnapshot(deviceName);
     return { isNew, changed: hasChanged, configIsMissing, registryChanged: true };
   }
@@ -294,8 +311,10 @@ export class DeviceRegistryManager {
 
     const isConnected = homieState === "ready";
 
+    // A live "lost" can follow a retained snapshot before the first live "ready".
+    const invalidated = !isConnected && this.invalidateState(device);
     if (wasConnected === isConnected) {
-      // If the state is the same, return that nothing changed.
+      if (invalidated) this._publishDeviceSnapshot(deviceName);
       return { stateChanged: false, wasConnected, isConnected };
     }
 
@@ -408,7 +427,7 @@ export class DeviceRegistryManager {
     const bridgeBecameConnected = !device.bridgeConnected;
     const controllerWasOperational = device.connected || device.isHealthy || device.isStale;
     const snapshotInvalidated =
-      controllerConnected && !runtimeSynchronized && device.lastStateTime !== 0;
+      (!controllerConnected || !runtimeSynchronized) && this.invalidateState(device);
 
     device.bridgeConnected = true;
     device.bridgeLastSeenTime = now;
@@ -420,12 +439,6 @@ export class DeviceRegistryManager {
       device.connected = false;
       device.isHealthy = false;
       device.isStale = false;
-    }
-
-    if (snapshotInvalidated) {
-      // The last state is still useful for diagnostics, but no longer
-      // authoritative for click logic until a fresh `state` arrives.
-      device.lastStateTime = 0;
     }
 
     this._publishDeviceSnapshot(deviceName);
@@ -483,7 +496,8 @@ export class DeviceRegistryManager {
         // The watchdog has declared the device unhealthy. This overrides previous states.
         if (device.isHealthy || device.isStale) {
           device.isHealthy = false;
-          device.isStale = false; // An unhealthy device is not considered stale.
+          device.isStale = false;
+          this.invalidateState(device);
           stateChanged = true;
         }
         break;
@@ -531,7 +545,7 @@ export class DeviceRegistryManager {
     otherActors: string[],
   ): { stateToSet: boolean; active: number; total: number; warning?: string } {
     const lshWarnings: string[] = [];
-    const lshCounts = normalizeActors(actors).reduce(
+    const lshCounts = actors.reduce(
       (acc, actor) => {
         const device = this.registry[actor.name];
         if (!device) return acc;
@@ -542,7 +556,7 @@ export class DeviceRegistryManager {
           return acc;
         }
 
-        if (actor.allActuators) {
+        if (actor.actuators === "all") {
           acc.total += device.actuatorStates.length;
           acc.active += device.actuatorStates.filter(Boolean).length;
         } else {
@@ -564,7 +578,13 @@ export class DeviceRegistryManager {
     const prefix = this.otherDevicesPrefix;
     const otherCounts = otherActors.reduce(
       (acc, actorName) => {
-        const state = this.otherActorsContext.get(`${prefix}.${actorName}.state`);
+        let state: unknown;
+        try {
+          state = this.otherActorsContext.get(`${prefix}.${actorName}.state`);
+        } catch {
+          acc.warnings.push(`Could not read state for otherActor '${actorName}'.`);
+          return acc;
+        }
         if (typeof state === "boolean") {
           acc.total++;
           if (state === true) acc.active++;

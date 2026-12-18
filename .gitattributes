@@ -1,3 +1,7 @@
 # Set default behavior to automatically handle line endings.
 # This will convert all text files to LF on commit.
 * text=auto eol=lf
+
+# Review the sources. CI checks the distributed copies.
+vendor/lsh-protocol/** linguist-vendored=true
+src/generated/protocol.ts linguist-generated=true

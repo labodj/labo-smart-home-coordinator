@@ -1,14 +1,7 @@
-/**
- * @file Core business logic for the standalone LSH coordinator.
- * The LshLogicService class orchestrates the various managers (`DeviceRegistryManager`, etc.)
- * and is completely decoupled from transport/runtime adapters. It returns descriptive
- * results (`ServiceResult`) rather than performing I/O actions itself. This design
- * makes the core logic pure, portable, and easy to test.
- */
-
 import { ClickValidationError, selectClickActors, validateClickActor } from "./clickValidation";
 import { bridgeRecovery } from "./bridgeRecovery";
 import { DeviceRegistryManager } from "./DeviceRegistryManager";
+import { normalizeTopicPaths } from "./config";
 import { ClickTransactionManager } from "./ClickTransactionManager";
 import {
   classifyDeviceRecoveryPath,
@@ -16,9 +9,9 @@ import {
   type WatchdogActions,
 } from "./LshLogicService.lifecycle";
 import { LshCodec } from "./LshCodec";
+import { decodeActuatorStates, requestedActuatorStates } from "./packedState";
 import {
   appendLshMessages,
-  BIT_MASK_8,
   buildClickCorrelationKey,
   buildClickSlotKey,
   createEmptyServiceResult,
@@ -49,42 +42,18 @@ import type {
   SystemConfig,
   DeviceRegistrySnapshot,
 } from "./types";
-import { formatAlertMessage, normalizeActors } from "./utils";
+import { formatAlertMessage, toMilliseconds } from "./utils";
 import { createAppValidators, validateSystemConfigOrThrow, type AppValidators } from "./schemas";
 import { validateSubscriptionPaths } from "./subscriptions";
 
 const UNHANDLED_TOPIC_INITIAL_LOG_LIMIT = 3;
 const UNHANDLED_TOPIC_REMINDER_INTERVAL = 100;
 
-function hasZeroUnusedPackedTailBits(packedBytes: number[], numActuators: number): boolean {
-  const liveTailBits = numActuators & 0x07;
-  if (packedBytes.length === 0 || liveTailBits === 0) {
-    return true;
-  }
-  const allowedTailMask = (1 << liveTailBits) - 1;
-  const lastByte = packedBytes[packedBytes.length - 1] ?? 0;
-  return (lastByte & ~allowedTailMask) === 0;
-}
-
 export { ClickValidationError };
 
 /**
- * @class LshLogicService
- * @description The main service class for LSH coordination. It contains all business logic
- * and state, but does not interact directly with MQTT clients or host runtimes.
- * It orchestrates the various managers and returns descriptive results (`ServiceResult`)
- * rather than performing I/O actions itself.
- *
- * Architectural note:
- * - topic decoding and message routing stay in this class because lifecycle
- *   policy depends on transport-specific runtime signals
- * - lifecycle repair and watchdog decisions are intentionally centralized here
- *   so startup, reload, Homie, and bridge recovery paths reuse one policy core
- * - click execution also lives here because it depends on the same registry and
- *   reachability invariants
- *
- * Keep new behavior inside one of those existing domains instead of adding
- * ad-hoc cross-cutting branches in the adapter or in the individual managers.
+ * Owns device, recovery and click state. MQTT and Node-RED adapters perform
+ * I/O from the returned ServiceResult and report actual dispatch times.
  */
 export class LshLogicService {
   private readonly deviceManager: DeviceRegistryManager;
@@ -115,7 +84,7 @@ export class LshLogicService {
    * loose coupling and high testability.
    * @param config - Core configuration values for the service.
    * @param otherActorsContext - A context reader for external device states.
-   * @param validators - An object containing pre-compiled AJV validation functions.
+   * @param validators - Precompiled validators for incoming wire payloads.
    */
   constructor(
     config: {
@@ -131,11 +100,12 @@ export class LshLogicService {
     otherActorsContext: { get(key: string): unknown },
     validators: AppValidators = createAppValidators(),
   ) {
-    this.lshBasePath = config.lshBasePath;
-    this.homieBasePath = config.homieBasePath;
-    this.serviceTopic = config.serviceTopic;
+    const paths = normalizeTopicPaths(config);
+    this.lshBasePath = paths.lshBasePath;
+    this.homieBasePath = paths.homieBasePath;
+    this.serviceTopic = paths.serviceTopic;
     this.protocol = config.protocol;
-    this.snapshotRecoveryRetryMs = Math.max(config.pingTimeout * 1000, 1000);
+    this.snapshotRecoveryRetryMs = Math.max(toMilliseconds(config.pingTimeout), 1000);
 
     this.validators = validators;
 
@@ -334,22 +304,22 @@ export class LshLogicService {
    */
   public updateSystemConfig(newConfig: SystemConfig): string {
     // Validate before discarding pending clicks or changing any device state.
-    validateSystemConfigOrThrow(newConfig, this.validators.validateSystemConfig);
+    const snapshot = structuredClone(newConfig);
+    validateSystemConfigOrThrow(snapshot);
     validateSubscriptionPaths(
       {
         homieBasePath: this.homieBasePath,
         lshBasePath: this.lshBasePath,
         serviceTopic: this.serviceTopic,
       },
-      newConfig,
+      snapshot,
     );
 
     // Keep indexes and nested button actions tied to the same validated snapshot.
-    this.systemConfig = structuredClone(newConfig);
+    this.systemConfig = snapshot;
     this.deviceConfigMap.clear();
     this.unhandledTopicLogCounts.clear();
-    // Simplicity over improbable race handling: any successful config load invalidates
-    // the assumptions under which pending network clicks were validated.
+    // Pending confirmations belong to the previous configuration.
     const clearedPendingClicks = this.clickManager.clearAll();
 
     const newDeviceNames = new Set(this.systemConfig.devices.map((d) => d.name));
@@ -1217,44 +1187,16 @@ export class LshLogicService {
       return result;
     }
     try {
-      const packedBytes = payload.s;
-
-      // Get the device to know how many actuators we expect
       const device = this.deviceManager.getDevice(deviceName);
-      const hasKnownDetails = device !== undefined && device.lastDetailsTime !== 0;
-      const numActuators = hasKnownDetails ? device.actuatorsIDs.length : 0;
-
-      // Validate byte array length: each byte covers 8 actuators
-      const expectedBytes = (numActuators + 7) >> 3;
-      if (hasKnownDetails && packedBytes.length !== expectedBytes) {
-        result.errors.push(
-          `State mismatch for ${deviceName}: expected ${expectedBytes} bytes for ${numActuators} actuators, received ${packedBytes.length}.`,
-        );
+      // A retained state can arrive before DEVICE_DETAILS. Keep the device
+      // visible, but wait for the real ID order before interpreting any bit.
+      const count = device?.lastDetailsTime ? device.actuatorsIDs.length : undefined;
+      const decoded = decodeActuatorStates(payload.s, count);
+      if ("error" in decoded) {
+        result.errors.push(`State mismatch for ${deviceName}: ${decoded.error}`);
         return result;
       }
-      if (hasKnownDetails && !hasZeroUnusedPackedTailBits(packedBytes, numActuators)) {
-        result.errors.push(
-          `State mismatch for ${deviceName}: unused tail bits must be zero for ${numActuators} actuators.`,
-        );
-        return result;
-      }
-
-      // Unpack using per-byte loop structure (matches C++ implementation)
-      // This avoids Math.floor() and % operations on the hot path
-      const states = new Array<boolean>(numActuators);
-      let stateIndex = 0;
-      for (
-        let byteIndex = 0;
-        byteIndex < packedBytes.length && stateIndex < numActuators;
-        byteIndex++
-      ) {
-        const packedByte = packedBytes[byteIndex];
-        for (let bitIndex = 0; bitIndex < 8 && stateIndex < numActuators; bitIndex++) {
-          states[stateIndex] = (packedByte & BIT_MASK_8[bitIndex]) !== 0;
-          stateIndex++;
-        }
-      }
-
+      const { states } = decoded;
       const { isNew, changed, configIsMissing, registryChanged } =
         this.deviceManager.registerActuatorStates(deviceName, states, isLiveTelemetry);
       if (!configIsMissing) this.protocolRecovery.delete(deviceName);
@@ -1575,49 +1517,6 @@ export class LshLogicService {
     validateClickActor(actor, clickType, this.deviceManager.getDevice(actor.name));
   }
 
-  private _buildActorBooleanStates(
-    actor: Actor,
-    device: DeviceState,
-    stateToSet: boolean,
-  ): { states: boolean[] | null; warning?: string } {
-    if (actor.allActuators) {
-      return {
-        states: new Array<boolean>(device.actuatorsIDs.length).fill(stateToSet),
-      };
-    }
-
-    if (device.lastStateTime === 0) {
-      return {
-        states: null,
-        warning: `Skipping actor '${actor.name}' because its actuator state is not authoritative yet.`,
-      };
-    }
-
-    const states = device.actuatorStates.slice();
-    for (const actuatorId of actor.actuators) {
-      const index = device.actuatorIndexes[actuatorId];
-      if (index !== undefined) {
-        states[index] = stateToSet;
-      }
-    }
-
-    return { states };
-  }
-
-  private _packBooleanStates(booleanStates: boolean[]): number[] {
-    const packedBytes = new Array<number>(Math.ceil(booleanStates.length / 8)).fill(0);
-
-    for (let i = 0; i < booleanStates.length; i++) {
-      if (booleanStates[i]) {
-        const byteIndex = i >> 3; // i / 8
-        const bitIndex = i & 7; // i % 8
-        packedBytes[byteIndex] |= BIT_MASK_8[bitIndex];
-      }
-    }
-
-    return packedBytes;
-  }
-
   private _resolveClickState(
     result: Pick<ServiceResult, "logs" | "warnings">,
     actors: Actor[],
@@ -1662,7 +1561,7 @@ export class LshLogicService {
     }
 
     const payload: OtherActorsCommandPayload = {
-      otherActors,
+      otherActors: [...otherActors],
       stateToSet,
     };
 
@@ -1681,19 +1580,18 @@ export class LshLogicService {
     otherActors: string[],
     clickType: ClickType,
   ): Pick<ServiceResult, "messages" | "logs" | "warnings"> {
-    const normalizedActors = normalizeActors(actors);
     const result: Pick<ServiceResult, "messages" | "logs" | "warnings"> = {
       messages: {},
       logs: [],
       warnings: [],
     };
-    const stateToSet = this._resolveClickState(result, normalizedActors, otherActors, clickType);
+    const stateToSet = this._resolveClickState(result, actors, otherActors, clickType);
     if (stateToSet === null) {
       return result;
     }
 
     const { commands: lshCommands, warnings: commandWarnings } = this.buildStateCommands(
-      normalizedActors,
+      actors,
       stateToSet,
     );
     result.warnings.push(...commandWarnings);
@@ -1726,10 +1624,8 @@ export class LshLogicService {
       }
 
       const commandTopic = this._deviceCommandTopic(actor.name);
-      // Optimization: use the more specific 'c_asas' command if only one actuator is targeted.
-      const isSingleSpecificActuator = !actor.allActuators && actor.actuators.length === 1;
-
-      if (isSingleSpecificActuator) {
+      // A single ID can be changed without reconstructing the other outputs.
+      if (actor.actuators !== "all" && actor.actuators.length === 1) {
         commands.push(
           this._createLshCommand(
             commandTopic,
@@ -1744,21 +1640,16 @@ export class LshLogicService {
         continue;
       }
 
-      const stateBuildResult = this._buildActorBooleanStates(actor, device, stateToSet);
-      if (!stateBuildResult.states) {
-        warnings.push(stateBuildResult.warning!);
+      const packed = requestedActuatorStates(actor, device, stateToSet);
+      if (!packed) {
+        warnings.push(
+          `Skipping actor '${actor.name}' because its actuator state is not authoritative yet.`,
+        );
         continue;
       }
 
       commands.push(
-        this._createLshCommand(
-          commandTopic,
-          {
-            p: LshProtocol.SET_STATE,
-            s: this._packBooleanStates(stateBuildResult.states),
-          },
-          2,
-        ),
+        this._createLshCommand(commandTopic, { p: LshProtocol.SET_STATE, s: packed }, 2),
       );
     }
     return { commands, warnings };

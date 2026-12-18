@@ -3,7 +3,7 @@
  * Do not edit manually. Run python3 tools/update_lsh_protocol.py from the consumer root.
  */
 
-export const LSH_PROTOCOL_SPEC_REVISION = 2026111901 as const;
+export const LSH_PROTOCOL_SPEC_REVISION = 2026121801 as const;
 export const LSH_WIRE_PROTOCOL_MAJOR = 3 as const;
 
 export const LSH_PROTOCOL_KEYS = {
@@ -28,7 +28,6 @@ export enum LshProtocol {
   ACTUATORS_STATE = 2,
   NETWORK_CLICK_REQUEST = 3,
   BOOT = 4,
-  BOOT_NOTIFICATION = 4,
   PING = 5,
   REQUEST_DETAILS = 10,
   REQUEST_STATE = 11,
@@ -36,11 +35,8 @@ export enum LshProtocol {
   SET_SINGLE_ACTUATOR = 13,
   NETWORK_CLICK_ACK = 14,
   FAILOVER = 15,
-  GENERAL_FAILOVER = 15,
   FAILOVER_CLICK = 16,
   NETWORK_CLICK_CONFIRM = 17,
   SYSTEM_REBOOT = 254,
-  REBOOT = 254,
   SYSTEM_RESET = 255,
-  RESET = 255,
 }

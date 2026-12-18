@@ -92,38 +92,16 @@ const actorSchema = {
       ...mqttTopicSegmentSchema,
       description: "The exact configured name of the target device.",
     },
-    allActuators: {
-      type: "boolean",
-      description: "Whether to control all actuators on the device.",
-    },
     actuators: {
-      type: "array",
-      description: "A list of specific actuator IDs to control (if allActuators is false).",
-      items: positiveUint8IntegerSchema,
-      uniqueItems: true,
+      description: 'Select "all" or list each actuator ID once.',
+      oneOf: [
+        { const: "all" },
+        { type: "array", minItems: 1, items: positiveUint8IntegerSchema, uniqueItems: true },
+      ],
     },
   },
-  required: ["name", "allActuators"],
+  required: ["name", "actuators"],
   additionalProperties: false,
-  if: {
-    properties: { allActuators: { const: false } },
-  },
-  then: {
-    required: ["actuators"],
-    properties: {
-      actuators: {
-        type: "array",
-        minItems: 1,
-        items: positiveUint8IntegerSchema,
-        uniqueItems: true,
-      },
-    },
-  },
-  else: {
-    properties: {
-      actuators: { type: "array", maxItems: 0, items: positiveUint8IntegerSchema },
-    },
-  },
 } as const;
 
 /**
@@ -450,9 +428,8 @@ export const anyBridgeTopicPayloadSchema = {
   oneOf: [servicePingReplyPayloadSchema, bridgeDiagnosticPayloadSchema],
 };
 
-/** An interface describing the collection of all validation functions for the app. */
+/** Wire validators may be supplied by an embedding runtime. */
 export interface AppValidators {
-  validateSystemConfig: ValidateFunction<SystemConfig>;
   validateDeviceDetails: ValidateFunction<DeviceDetailsPayload>;
   validateActuatorStates: ValidateFunction<DeviceActuatorsStatePayload>;
   validateAnyEventsTopic: ValidateFunction<AnyEventsTopicPayload>;
@@ -483,7 +460,6 @@ function schemaCompiler(): Ajv {
 export function createAppValidators(): AppValidators {
   const ajv = schemaCompiler();
   return {
-    validateSystemConfig: ajv.compile<SystemConfig>(systemConfigSchema),
     validateDeviceDetails: ajv.compile<DeviceDetailsPayload>(deviceDetailsPayloadSchema),
     validateActuatorStates: ajv.compile<DeviceActuatorsStatePayload>(
       deviceActuatorsStatePayloadSchema,
@@ -493,24 +469,17 @@ export function createAppValidators(): AppValidators {
   };
 }
 
-// CLI and adapter validation is synchronous. Keep just the system schema for
-// these checks and read its error details before returning to the event loop.
-let standaloneConfigValidator: ValidateFunction<SystemConfig> | undefined;
+// All entry points validate the same contract. Read AJV errors synchronously
+// before another caller can replace them.
+export const validateSystemConfig = schemaCompiler().compile<SystemConfig>(systemConfigSchema);
 
-/** Report the same JSON paths in the CLI and the running coordinator. */
-export const validateSystemConfigOrThrow = (
-  systemConfig: SystemConfig,
-  validator?: ValidateFunction<SystemConfig>,
-): void => {
-  const validate =
-    validator ??
-    (standaloneConfigValidator ??= schemaCompiler().compile<SystemConfig>(systemConfigSchema));
-  if (validate(systemConfig)) {
+export const validateSystemConfigOrThrow = (systemConfig: SystemConfig): void => {
+  if (validateSystemConfig(systemConfig)) {
     return;
   }
 
   const errorText =
-    validate.errors
+    validateSystemConfig.errors
       ?.map((error) => [error.instancePath || "/", error.message].join(" "))
       .join(", ") ?? "unknown validation error";
   throw new Error(`Invalid coordinator config: ${errorText}`);

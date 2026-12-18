@@ -42,15 +42,14 @@ describe("Watchdog", () => {
   });
 
   it("starts the timeout at dispatch, even if a ping waited longer than the timeout in the queue", () => {
+    watchdog = new Watchdog(INTERROGATE_SEC, 1.001);
     const device = { ...mockDevice, lastSeenTime: NOW - (INTERROGATE_SEC + 1) * 1000 };
     const delayed = NOW + (TIMEOUT_SEC + 1) * 1000;
     expect(watchdog.checkDeviceHealth(device, NOW).status).toBe("needs_ping");
     expect(watchdog.checkDeviceHealth(device, delayed).status).toBe("ok");
     watchdog.onPingDispatched(device.name, delayed);
-    expect(watchdog.checkDeviceHealth(device, delayed + 1000).status).toBe("ok");
-    expect(watchdog.checkDeviceHealth(device, delayed + (TIMEOUT_SEC + 1) * 1000).status).toBe(
-      "stale",
-    );
+    expect(watchdog.checkDeviceHealth(device, delayed + 1001).status).toBe("ok");
+    expect(watchdog.checkDeviceHealth(device, delayed + 1002).status).toBe("stale");
   });
 
   it('should keep a stale device marked as "stale" while waiting for the retry ping response', () => {

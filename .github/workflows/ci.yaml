@@ -44,10 +44,19 @@ jobs:
             range="$BASE..$GITHUB_SHA"
           fi
           if [[ -n "$BASE" && -n "$range" ]] &&
-             git diff --no-renames --quiet "$range" -- . ':(exclude,glob)*.md' ':(exclude,glob)docs/**/*.md' ':(exclude,glob)images/**/*.webp' &&
+             git diff --no-renames --quiet "$range" -- . \
+               ':(exclude)CITATION.cff' ':(exclude,glob)*.md' \
+               ':(exclude,glob)docs/**/*.md' ':(exclude,glob)examples/**/*.md' ':(exclude,glob).github/releases/*.md' \
+               ':(exclude,glob)assets/**/*.webp' ':(exclude,glob)images/**/*.webp' &&
              changed=$(git diff --no-renames --name-only "$range" -- .) && [[ -n "$changed" ]]; then
             echo "docs-only=true" >> "$GITHUB_OUTPUT"
           fi
+
+      - name: Check the release citation against the package
+        if: matrix.node == 26
+        run: |
+          version=$(jq -er .version package.json)
+          grep -Fxq "version: \"$version\"" CITATION.cff
 
       - name: Use Node.js ${{ matrix.node }}
         if: &run-node matrix.node == 26 || steps.changes.outputs.docs-only != 'true'
@@ -106,6 +115,13 @@ jobs:
         working-directory: ${{ runner.temp }}/tested-package
         run: *test-consumer
 
+      # End of shared package checks
+      - name: Verify the local protocol snapshot and TypeScript module
+        if: matrix.node == 26
+        run: |
+          python3 tools/update_lsh_protocol.py --check
+          python3 vendor/lsh-protocol/tools/generate_lsh_protocol.py --check
+
       - name: Save tested release package
         if: matrix.node == 26 && startsWith(github.ref, 'refs/tags/v')
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7
@@ -116,13 +132,15 @@ jobs:
 
   publish:
     name: Publish to npm & GitHub
-    needs: [quality, firmware-contract]
+    needs: quality
     if: github.event_name == 'push' && startsWith(github.ref, 'refs/tags/v')
     runs-on: ubuntu-latest
     timeout-minutes: 15
     permissions:
       id-token: write # Required for OIDC (Trusted Publishing)
       contents: write # Required for GitHub Releases
+    env:
+      RELEASE_NOTES: .github/releases/${{ github.ref_name }}.md
     steps:
       - name: Checkout repository
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -174,6 +192,7 @@ jobs:
         uses: softprops/action-gh-release@88b783939ccdbabad21b9a37510aed7fad5f2e60 # v3
         with:
           name: labo-smart-home-coordinator ${{ github.ref_name }}
+          body_path: ${{ hashFiles(env.RELEASE_NOTES) && env.RELEASE_NOTES || '' }}
           generate_release_notes: true
           files: ${{ steps.npm_release.outputs.archive }}
           fail_on_unmatched_files: true
@@ -187,41 +206,3 @@ jobs:
       - name: Skip npm publish for existing versions
         if: steps.npm_release.outputs.already_published == 'true'
         run: echo "Skipping npm publish because this version is already available on npm."
-
-  firmware-contract:
-    if: github.event_name == 'workflow_dispatch' || startsWith(github.ref, 'refs/tags/v')
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-
-      - name: Use Node.js 26
-        uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7
-        with:
-          node-version: "26"
-          cache: npm
-
-      - run: npm ci
-
-      - name: Checkout lsh-core contract
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: labodj/lsh-core
-          ref: cc3adeb6c0362b452b331924be6a18de0f3c79ba # lsh-core v5.0.0
-          path: .contracts/lsh-core
-          persist-credentials: false
-
-      - name: Checkout lsh-bridge contract
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          repository: labodj/lsh-bridge
-          ref: 78a3ef4146771316d01832b41bcfee416e338ce7 # lsh-bridge v2.0.0
-          path: .contracts/lsh-bridge
-          persist-credentials: false
-
-      - name: Verify C++ headers against the coordinator contract
-        env:
-          LSH_CORE_ROOT: .contracts/lsh-core
-          LSH_BRIDGE_ROOT: .contracts/lsh-bridge
-        run: npm run test:contract

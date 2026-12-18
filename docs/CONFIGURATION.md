@@ -48,7 +48,7 @@ track lifecycle, validate snapshots and run health checks for the device.
 ## Long-click example
 
 Save this JSON in your system config file. Button 1 on `ingresso` controls
-all actuators on `cucina`, so `actuators` is empty. Both device names must
+all actuators on `cucina` using `"actuators": "all"`. Both device names must
 match their MQTT topic segments. The optional `otherActors` entry emits an
 intent for the external lamp.
 
@@ -63,8 +63,7 @@ intent for the external lamp.
           "actors": [
             {
               "name": "cucina",
-              "allActuators": true,
-              "actuators": []
+              "actuators": "all"
             }
           ],
           "otherActors": ["zigbee_table_lamp"]
@@ -107,9 +106,6 @@ A button action accepts:
 
 At least one target must exist across `actors` and `otherActors`.
 
-The coordinator treats `longClickButtons` and `superLongClickButtons` the same
-way internally. The only difference is the click type reported by the device.
-
 ## LSH Actors
 
 An `actor` targets another configured LSH device.
@@ -117,7 +113,6 @@ An `actor` targets another configured LSH device.
 ```json
 {
   "name": "cucina",
-  "allActuators": false,
   "actuators": [1, 2, 3]
 }
 ```
@@ -125,16 +120,15 @@ An `actor` targets another configured LSH device.
 Rules:
 
 - `name` must match a configured device.
-- `allActuators: true` means every actuator on that target device.
-- `allActuators: true` requires `actuators: []`.
-- `allActuators: false` requires a non-empty `actuators` list.
+- `actuators` is required. Use `"all"` for every output on the device,
+  including outputs protected from a local general shutdown. Use a non-empty
+  array of distinct numeric IDs to select specific outputs, for example `[1, 3]`.
+- List each LSH device once per button action.
 
-Before confirming a distributed click, the coordinator checks the current target
-snapshot. If the target state is missing or stale, the action fails cleanly
-instead of choosing a toggle direction from incomplete information.
-
-This is the main state rule in the coordinator. A distributed click is only
-confirmed when the runtime knows enough to execute the action correctly.
+A long press toggles the group using the current states. A super-long press
+turns the selected outputs off. A partial selection needs a current snapshot
+so the other outputs keep their state. The coordinator checks the targets
+again at confirmation.
 
 ## Other Actors
 
@@ -143,7 +137,6 @@ confirmed when the runtime knows enough to execute the action correctly.
 ```json
 {
   "id": 2,
-  "actors": [],
   "otherActors": ["bedside_lamp", "holiday_tree"]
 }
 ```
@@ -168,8 +161,9 @@ Tasmota, or any other integration.
 
 If you do not provide an external state reader, `otherActors` still work as
 one-way intents when the coordinator can derive the desired state from LSH
-targets. Pure external-only toggles need state feedback; otherwise the
-coordinator cannot know whether the next action should turn something on or off.
+targets. External-only toggles need state feedback. If a reader throws or
+returns an unknown value, the coordinator warns and counts only the other
+known states. A super-long press can still send an unconditional OFF.
 
 ## Runtime Options
 

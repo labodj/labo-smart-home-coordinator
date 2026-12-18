@@ -1,6 +1,6 @@
 {
   "name": "labo-smart-home-coordinator",
-  "version": "2.0.0",
+  "version": "3.0.0",
   "description": "Standalone coordinator for devices implementing the public LSH MQTT/protocol contract.",
   "main": "dist/index.js",
   "types": "dist/index.d.ts",
@@ -41,8 +41,7 @@
     "test": "jest --runInBand",
     "test:handles": "jest --runInBand --no-cache --detectOpenHandles",
     "test:cov": "jest --coverage --runInBand",
-    "test:watch": "jest --watch",
-    "test:contract": "jest --runInBand --testMatch \"**/ProtocolHeaders.integration.ts\""
+    "test:watch": "jest --watch"
   },
   "files": [
     "dist/",
@@ -105,11 +104,11 @@
     "eslint-plugin-jest": "^29.17.0",
     "globals": "^17.14.0",
     "jest": "^30.5.2",
-    "knip": "^6.44.1",
+    "knip": "^6.56.2",
     "prettier": "^3.10.3",
     "ts-jest": "^29.4.15",
     "typescript": "^6.0.3",
     "typescript-eslint": "^8.76.0",
-    "typescript7": "npm:typescript@7.0.2"
+    "typescript7": "npm:typescript@7.1.2"
   }
 }

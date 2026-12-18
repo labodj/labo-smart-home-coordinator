@@ -81,7 +81,7 @@ npm install labo-smart-home-coordinator
 For an installation made by the optional [launcher](https://github.com/labodj/labo-smart-home#quick-start),
 use `--stack generated/lsh-stack-config.json`. This reads the devices,
 actions, topics, timeouts, codec and subscription QoS together. The
-deployment file must use `lsh-stack-config/v2`.
+deployment file must use `lsh-stack-config/v3`.
 
 To use the Coordinator independently, save this as `system-config.json`
 in the directory where you installed the package.
@@ -191,8 +191,7 @@ two devices, add their names and the action to the same file:
           "actors": [
             {
               "name": "cucina",
-              "allActuators": true,
-              "actuators": []
+              "actuators": "all"
             }
           ],
           "otherActors": ["zigbee_table_lamp"]
@@ -258,11 +257,16 @@ npm ci
 npm run check
 ```
 
-The standalone suite checks the vendored protocol and wire vectors. Run
-`npm run test:contract` to compare the installed protocol snapshots with the Core and Bridge. Place
-`lsh-core` and `lsh-bridge` beside this checkout or set `LSH_CORE_ROOT` and
-`LSH_BRIDGE_ROOT` to their paths. Tag and manual CI runs pin both
-firmware revisions. Ordinary checks use the local protocol snapshot.
+The suite checks the local protocol snapshot and golden wire vectors. To check
+the generated files as CI does, run these commands from this repository.
+
+```bash
+python3 tools/update_lsh_protocol.py --check
+python3 vendor/lsh-protocol/tools/generate_lsh_protocol.py --check
+```
+
+Compare selected consumer revisions in
+[lsh-protocol](https://github.com/labodj/lsh-protocol) when updating the snapshot.
 
 ## License
 
