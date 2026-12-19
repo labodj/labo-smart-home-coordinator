@@ -1,8 +1,8 @@
-<h1 align="center"><picture><source media="(prefers-color-scheme: dark)"
-  srcset="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator-dark.webp"
-><img width="96" height="96" alt=""
-  src="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator.webp"
-></picture><br>Labo Smart Home Coordinator</h1>
+<h1 align="center">
+  <img width="96" height="96" alt=""
+    src="https://raw.githubusercontent.com/labodj/labo-smart-home-coordinator/main/assets/lsh-coordinator.svg"><br>
+  Labo Smart Home Coordinator
+</h1>
 
 <p align="center">
   <a href="https://homieiot.github.io/"><img
