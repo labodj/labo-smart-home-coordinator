@@ -257,16 +257,17 @@ npm ci
 npm run check
 ```
 
-The suite checks the local protocol snapshot and golden wire vectors. To check
-the generated files as CI does, run these commands from this repository.
+The suite checks the local protocol snapshot and golden wire vectors. Follow
+the [protocol guide](https://github.com/labodj/lsh-protocol#consumer-integration)
+to import a new revision. Regenerate and check Coordinator files from this
+repository's local copy.
 
 ```bash
-python3 tools/update_lsh_protocol.py --check
+python3 tools/update_lsh_protocol.py --protocol-root vendor/lsh-protocol
+python3 tools/update_lsh_protocol.py --protocol-root vendor/lsh-protocol --check
 python3 vendor/lsh-protocol/tools/generate_lsh_protocol.py --check
+git status --short --untracked-files=all
 ```
-
-Compare selected consumer revisions in
-[lsh-protocol](https://github.com/labodj/lsh-protocol) when updating the snapshot.
 
 ## License
 
