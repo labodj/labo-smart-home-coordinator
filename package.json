@@ -112,7 +112,18 @@
     "typescript7": "npm:typescript@7.1.2"
   },
   "overrides": {
-    "glob@10 || 13": "^15.0.21",
-    "minimatch@10": "^11.0.33"
+    "@jest/reporters": {
+      "glob": "^15.0.21"
+    },
+    "jest-config": {
+      "glob": "^15.0.21"
+    },
+    "jest-runtime": {
+      "glob": "^15.0.21"
+    },
+    "test-exclude": {
+      "glob": "^15.0.21",
+      "minimatch": "^11.0.33"
+    }
   }
 }
